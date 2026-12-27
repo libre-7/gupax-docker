@@ -30,7 +30,6 @@ Exit codes:
     0  synced, or already identical (no-op)
     1  failure — the caller decides whether that is fatal
 """
-import base64
 import json
 import os
 import sys
@@ -43,6 +42,41 @@ GITHUB_REPO = "libre-7/gupax-docker"
 DH_URL = f"https://hub.docker.com/v2/repositories/{NAMESPACE}/{REPO}/"
 LOGIN_URL = "https://hub.docker.com/v2/users/login/"
 GH_README_URL = f"https://api.github.com/repos/{GITHUB_REPO}/readme"
+
+# Docker Hub rejects a PATCH whose full_description exceeds 25,000 bytes
+# (HTTP 400: "Exceeded max number of bytes 25000 - actual N"). Once the README
+# grew past that size the sync failed on every main push, while
+# continue-on-error kept the step green and the published description frozen
+# (review M1). fit_description() now cuts at a section boundary and links to
+# GitHub for the rest.
+MAX_DESCRIPTION_BYTES = 25000
+FULL_README_URL = f"https://github.com/{GITHUB_REPO}#readme"
+TRUNCATED_SUFFIX = (
+    "\n\n---\n\n"
+    "*The README is longer than Docker Hub's 25,000-byte description limit. "
+    f"Read the full README on GitHub: {FULL_README_URL}*"
+)
+
+
+def fit_description(markdown: str) -> str:
+    """Return markdown that fits Docker Hub's full_description byte limit."""
+    raw = markdown.encode("utf-8")
+    if len(raw) <= MAX_DESCRIPTION_BYTES:
+        return markdown
+
+    budget = MAX_DESCRIPTION_BYTES - len(TRUNCATED_SUFFIX.encode("utf-8"))
+    # decode with errors="ignore" so a cut through a multi-byte character
+    # never raises
+    head = raw[:budget].decode("utf-8", "ignore")
+    cut = head.rfind("\n## ")
+    if cut <= 0:
+        cut = head.rfind("\n\n")
+    if cut <= 0:
+        cut = len(head)
+    body = head[:cut].rstrip()
+    while body.endswith("---"):
+        body = body[:-3].rstrip()
+    return body + TRUNCATED_SUFFIX
 
 
 def die(msg, detail=None):
@@ -71,10 +105,10 @@ def fetch_readme(token):
             raw = resp.read()
     except urllib.error.URLError as exc:
         die("could not fetch README", str(exc))
-    try:
-        return base64.b64decode(raw).decode("utf-8")
-    except Exception:  # already-decoded raw response
-        return raw.decode("utf-8")
+    # `application/vnd.github.v3.raw` returns plain text, not the base64 JSON
+    # envelope. Decode it directly; the previous base64 attempt only "worked"
+    # because it raised and fell through to this same path.
+    return raw.decode("utf-8")
 
 
 def login(username, token):
@@ -123,13 +157,31 @@ def patch_description(jwt, markdown):
         die("Docker Hub PATCH request failed", str(exc))
 
 
+def verify_description(jwt, expected):
+    """Read the description back and assert the write actually landed."""
+    stored = get_current(jwt).get("full_description") or ""
+    if stored.strip() != expected.strip():
+        die(
+            "read-back mismatch: Docker Hub did not store the description",
+            f"stored {len(stored)} chars, expected {len(expected)}",
+        )
+    print(f"Verified: Docker Hub now serves {len(stored)} chars of README")
+
+
 def main():
     username = os.environ.get("DOCKERHUB_USERNAME")
     token = os.environ.get("DOCKERHUB_TOKEN")
     if not username or not token:
         die("DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be set")
 
-    markdown = fetch_readme(token)
+    raw_readme = fetch_readme(token)
+    markdown = fit_description(raw_readme)
+    if markdown != raw_readme:
+        print(
+            f"README is {len(raw_readme.encode('utf-8'))} bytes; Docker Hub caps "
+            f"full_description at {MAX_DESCRIPTION_BYTES} bytes — publishing a "
+            f"{len(markdown.encode('utf-8'))}-byte excerpt that links to GitHub"
+        )
     jwt = login(username, token)
     current = get_current(jwt).get("full_description") or ""
 
@@ -143,6 +195,11 @@ def main():
     )
     status = patch_description(jwt, markdown)
     print(f"Docker Hub description synced (HTTP {status}, {len(markdown)} chars)")
+
+    # A 2xx means Docker Hub accepted the request, not that it stored the value —
+    # this API silently ignores fields it does not model. Read it back and fail
+    # if the description did not take (#review M5).
+    verify_description(jwt, markdown)
     return 0
 
 
