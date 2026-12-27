@@ -230,3 +230,53 @@ container-root escalation.
 On Unraid, the FUSE filesystem silently ignores `chown`, which is why the
 group-first and world-writable fallbacks above exist. This is a fundamental
 Unraid limitation documented in the README's Security Notes section.
+
+## Verifying the image
+
+Every image is built once in `.github/workflows/docker-publish.yml`, pushed to
+GHCR and Docker Hub with the same digest, and published with two attestations
+you can check before running it.
+
+### Build provenance (GitHub artifact attestation)
+
+The publish workflow records a SLSA build-provenance attestation for the image
+digest with `actions/attest-build-provenance`. With the GitHub CLI:
+
+```bash
+gh attestation verify oci://ghcr.io/libre-7/gupax-docker:v2.0.1-YYYYMMDD-<sha7> \
+  --repo libre-7/gupax-docker
+```
+
+Add `--signer-workflow libre-7/gupax-docker/.github/workflows/docker-publish.yml`
+to require that exact workflow as the signer. The attestation is served for the
+GHCR image; Docker Hub carries the same manifest digest (the publish workflow
+verifies that on every run), so compare the digest with
+`docker buildx imagetools inspect <image> --format '{{.Manifest.Digest}}'` on
+both names.
+
+### SBOM (SPDX, attached to the image)
+
+BuildKit generates an SPDX SBOM on every build (`sbom: true`) and it travels
+with the image in the OCI index. Read it from the registry without pulling:
+
+```bash
+docker buildx imagetools inspect ghcr.io/libre-7/gupax-docker:v2.0.1-YYYYMMDD-<sha7> \
+  --format "{{ json .SBOM }}" > sbom.spdx.json
+# list the packages instead
+docker buildx imagetools inspect ghcr.io/libre-7/gupax-docker:<tag> \
+  --format '{{ range .SBOM.SPDX.packages }}{{ .name }}@{{ .versionInfo }}{{ println }}{{ end }}'
+```
+
+### Pin the digest
+
+Tags move (`:latest`, `:v2.0.1`, and the plain date tag can be replaced by a
+same-day rebuild). For a reproducible deployment pin the immutable tag
+(`:v2.0.1-YYYYMMDD-<sha7>`) or the digest itself:
+
+```bash
+docker pull ghcr.io/libre-7/gupax-docker@sha256:<digest>
+```
+
+These checks cover the **image**. They do not cover the binaries Gupax downloads
+after the container starts — see
+[Runtime-downloaded miner binaries](#runtime-downloaded-miner-binaries-not-verified-by-this-image).

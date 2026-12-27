@@ -437,6 +437,7 @@ chown -R 99:100 /path/to/your/blockchain
 - For production use, consider adding authentication at the network level
 - **XMRig runs unprivileged.** The image no longer grants passwordless root execution of the runtime-downloaded XMRig binary. That binary lives on a writable volume, so root execution would let anything able to write the volume run code as container root. The trade-off is that XMRig's MSR optimisation is unavailable; hugepages and normal mining still work. See `SECURITY.md`.
 - **The miner binaries Gupax downloads at runtime are not verified by this image.** TLS protects them in transit, but no hash or signature is checked before they execute. They run as the unprivileged runtime user, so this is an integrity risk rather than a privilege boundary. See [SECURITY.md → Runtime-downloaded miner binaries](SECURITY.md#runtime-downloaded-miner-binaries-not-verified-by-this-image) for the trust model and a verification recipe.
+- **Verify the image before running it.** Every build records a SLSA build-provenance attestation (`gh attestation verify oci://ghcr.io/libre-7/gupax-docker:<tag> --repo libre-7/gupax-docker`) and ships a BuildKit SPDX SBOM. See [SECURITY.md → Verifying the image](SECURITY.md#verifying-the-image) for the commands and digest pinning.
 
 ### Unraid FUSE Filesystems (Important)
 

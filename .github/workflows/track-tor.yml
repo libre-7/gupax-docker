@@ -1,0 +1,59 @@
+name: Track Tor apt pin
+
+# The Tor Project removes old versions from its pool, and the image pins
+# tor=<exact version> to keep the build reproducible — so when the pin is
+# rotated out the build fails at apt (twice in six weeks: 0.4.9.14 -> 16 -> 18).
+# This daily job checks the pool named by the pin's suite and opens a pull
+# request that bumps ARG TOR_VERSION to the newest version of that suite when
+# the pinned one is gone. PR Tests rebuilds the image against the new pin
+# before merge.
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: track-tor
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check the pinned Tor version against the pool
+        id: pin
+        run: bash .github/scripts/update-tor-pin.sh
+
+      - name: Open the pin pull request
+        if: steps.pin.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD: ${{ steps.pin.outputs.old }}
+          NEW: ${{ steps.pin.outputs.new }}
+          SUITE: ${{ steps.pin.outputs.suite }}
+        run: |
+          set -euo pipefail
+          SAFE=$(printf '%s' "$NEW" | tr '~+' '--')
+          BRANCH="chore/pin-tor-${SAFE}"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch $BRANCH already exists on origin — a pin PR is already open"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add Dockerfile
+          git commit -m "build: rotate the Tor pin to ${NEW} (${SUITE})" \
+            -m "The Tor Project removed ${OLD} from the ${SUITE} pool; the latest version for that suite is ${NEW}."
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "build: rotate the Tor pin to ${NEW}" \
+            --body "$(printf 'The scheduled Tor tracker found that the pinned version is no longer in the pool.\n\n- Old pin: %s\n- New pin: %s\n- Suite: %s\n\nPR Tests rebuilds the image against the new pin before merge.' "$OLD" "$NEW" "$SUITE")"

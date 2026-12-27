@@ -54,12 +54,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #
 # The suite must track the base image: 22.04 needed `jammy`, 24.04+ needs
 # `noble`/`resolute`. The repo is arch-keyed rather than suite-keyed, so a
-# mismatch still resolves — it just silently mixes release cadences. Keep
-# this line in sync with the FROM above.
+# mismatch still resolves — it just silently mixes release cadences. The
+# apt source line therefore reads the codename from the base image's
+# /etc/os-release at build time instead of hardcoding it (the pin below still
+# carries its own suite suffix; track-tor reads that suffix to pick the pool).
 #
 # Both pinned values are deliberate bumps. When the Tor Project removes a
 # version from the pool the build fails here (loudly) rather than drifting to
-# whatever is current that day — see TODO.md for the refresh procedure.
+# whatever is current that day — the scheduled track-tor workflow checks the
+# pool daily and opens a PR bumping this pin when it disappears; see TODO.md.
 #
 # The two pins are INDEPENDENT. TOR_VERSION moves with each Tor release;
 # TOR_KEYRING_SHA256 changes only when the Tor Project reissues the keyring
@@ -72,7 +75,9 @@ RUN curl -fsSL https://deb.torproject.org/torproject.org/pool/main/d/deb.torproj
     -o /tmp/tor-keyring.deb \
     && echo "${TOR_KEYRING_SHA256}  /tmp/tor-keyring.deb" | sha256sum --check --strict \
     && dpkg -i /tmp/tor-keyring.deb && rm /tmp/tor-keyring.deb \
-    && echo "deb [arch=$(dpkg --print-architecture)] https://deb.torproject.org/torproject.org resolute main" \
+    && SUITE="$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" \
+    && [ -n "$SUITE" ] \
+    && echo "deb [arch=$(dpkg --print-architecture)] https://deb.torproject.org/torproject.org ${SUITE} main" \
     > /etc/apt/sources.list.d/tor.list \
     && apt-get update \
     && rm -rf /var/lib/apt/lists/*
