@@ -38,7 +38,10 @@ services:
       - "3333:3333"   # P2Pool stratum server
       - "37889:37889" # P2Pool P2P (p2pool peer connections)
       - "18080:18080" # Monero P2P
-      - "18081:18081" # Monero RPC
+      # Monero RPC is not published by default. monerod binds 127.0.0.1, so a
+      # mapping is inert unless monerod also runs with --rpc-bind-ip 0.0.0.0
+      # --confirm-external-bind --restricted-rpc. Uncomment only if you have.
+      # - "18081:18081" # Monero RPC
       # monerod ZMQ pub (block notifications for P2Pool) —
       # bound internally via --zmq-pub tcp://127.0.0.1:18083
       # No host port needed unless you want external ZMQ access.

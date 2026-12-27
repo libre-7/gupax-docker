@@ -87,6 +87,23 @@ check(
 )
 
 # --------------------------------------------------------------------------
+# Review L2 — port 18081 is not published by default
+# --------------------------------------------------------------------------
+rpc = re.search(
+    r'<Config Name="Monero RPC" Target="18081" Type="Port" Default="([^"]*)"', template
+)
+check(
+    "template RPC port defaults to unpublished",
+    bool(rpc) and rpc.group(1) == "",
+    "Default must be empty so Unraid does not publish 18081 by default",
+)
+check(
+    "compose does not publish 18081 by default",
+    not re.search(r'^\s*-\s*"18081:18081"', compose, re.M),
+    "monerod binds 127.0.0.1; publishing 18081 by default is inert",
+)
+
+# --------------------------------------------------------------------------
 # GUP-07 / GUP-17 — init + stop timeout in both runtime surfaces
 # --------------------------------------------------------------------------
 check("compose sets init: true", re.search(r"^\s*init:\s*true\s*$", compose, re.M) is not None)

@@ -379,8 +379,9 @@ TORRC
         # This claim must be gated: it was previously printed unconditionally,
         # so setting MONERO_RPC_RESTRICTED=false still told the operator "RPC
         # is restricted" while the args block below omitted --restricted-rpc.
-        # Port 18081 is mapped to the LAN by both compose and the Unraid
-        # template, so an unrestricted daemon is unauthenticated on the network.
+        # 18081 is not published by default, but if an operator maps it while
+        # running an unrestricted daemon, that RPC is unauthenticated on the
+        # network.
         if [ "${MONERO_RPC_RESTRICTED:-true}" = "true" ]; then
             echo "    │ RPC is restricted — read-only wallet operations, no admin access."
         else

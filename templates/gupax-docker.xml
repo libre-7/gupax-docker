@@ -47,7 +47,7 @@
   <Config Name="P2Pool Stratum" Target="3333" Type="Port" Default="3333" Description="P2Pool Stratum - Connect external miners here" Mode="tcp" Display="advanced" Required="false" Mask="false"/>
   <Config Name="P2Pool P2P" Target="37889" Type="Port" Default="37889" Description="P2Pool P2P (p2pool peer connections)" Mode="tcp" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Monero P2P" Target="18080" Type="Port" Default="18080" Description="Monero P2P Network" Mode="tcp" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="Monero RPC" Target="18081" Type="Port" Default="18081" Description="Monero RPC. Only needed for an external wallet: monerod binds 127.0.0.1 by default, so this mapping is inert unless you also run it with --rpc-bind-ip 0.0.0.0 --confirm-external-bind --restricted-rpc" Mode="tcp" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Monero RPC" Target="18081" Type="Port" Default="" Description="Monero RPC. Not published by default: monerod binds 127.0.0.1, so mapping this port does nothing unless you also run it with --rpc-bind-ip 0.0.0.0 --confirm-external-bind --restricted-rpc. Set a port only if you have." Mode="tcp" Display="advanced" Required="false" Mask="false"/>
 
   <Config Name="Gupax config" Target="/home/miner/.local/share/gupax" Type="Path" Default="/mnt/user/appdata/gupax/share" Mode="rw" Description="Gupax configuration, wallet, settings AND downloaded mining binaries (P2Pool, XMRig, monerod) — Gupax stores everything here" Display="always" Required="false" Mask="false"/>
   <Config Name="Monero blockchain" Target="/home/miner/.bitmonero" Type="Path" Default="/mnt/user/appdata/gupax/monero" Mode="rw" Description="Monero blockchain data. In Gupax UI, go to Node tab and set database path to /home/miner/.bitmonero" Display="always" Required="false" Mask="false"/>
@@ -102,6 +102,9 @@
   Deploy block and RestartPolicy tag are not read by Unraid, so neither the
   limits nor the restart policy actually applied.
 - GUPAX_DEBUG exposed as an advanced variable for startup diagnostics.
+- Monero RPC port 18081 is no longer published by default (compose and
+  template): monerod binds loopback, so the mapping was inert unless RPC was
+  rebound.
   </Changes>
 
 </Container>

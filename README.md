@@ -69,7 +69,6 @@ docker run -d \
   -p 3333:3333 \
   -p 37889:37889 \
   -p 18080:18080 \
-  -p 18081:18081 \
   -v gupax-data:/home/miner/.local/share/gupax \
   -v gupax-monero:/home/miner/.bitmonero \
   -v gupax-tor:/home/miner/.tor \
@@ -298,7 +297,7 @@ Inside the Gupax GUI:
 
 ### Ports on Unraid
 
-See the [Ports table](#ports) in Configuration for a complete list. The Unraid template maps `6080`, `3333`, `37889`, `18080`, and `18081` by default. Port `5900` (VNC) is **not published by default** — leave the field empty unless you have set `VNC_AUTH_TOKEN`. Without a token, x11vnc binds to loopback only, so publishing the port would not expose an unauthenticated desktop anyway.
+See the [Ports table](#ports) in Configuration for a complete list. The Unraid template maps `6080`, `3333`, `37889`, and `18080` by default. Port `18081` (RPC) is **not published by default** — monerod binds loopback, so it would be inert unless you rebind RPC. Port `5900` (VNC) is **not published by default** — leave the field empty unless you have set `VNC_AUTH_TOKEN`. Without a token, x11vnc binds to loopback only, so publishing the port would not expose an unauthenticated desktop anyway.
 
 ### Using Your Own Blockchain on Unraid
 
@@ -340,7 +339,7 @@ If you have an existing Monero blockchain on your Unraid server:
 | `3333` | P2Pool | Mining | ✅ **Yes** | Stratum — external miners connect here |
 | `37889` | P2Pool | Mining | ✅ **Yes** | P2P — p2pool peer connections |
 | `18080` | monerod | Node | ✅ **Yes** | P2P network — connects to other Monero nodes |
-| `18081` | monerod | Node | ⚠️ **Optional** | RPC — Gupax and P2Pool reach it over loopback inside the container. monerod binds `127.0.0.1` by default, so publishing the port does nothing unless you also pass `--rpc-bind-ip 0.0.0.0 --confirm-external-bind --restricted-rpc` |
+| `18081` | monerod | Node | ⚠️ **Optional** | RPC — not published by default. Gupax and P2Pool reach it over loopback inside the container; monerod binds `127.0.0.1`, so mapping the port does nothing unless you also pass `--rpc-bind-ip 0.0.0.0 --confirm-external-bind --restricted-rpc` |
 | `18083` | monerod | Node | — | ZMQ pub — block notifications for P2Pool (loopback only, `--zmq-pub` flag) |
 | `18084` | Tor HS | Tor | — | Hidden service virtual port (Tor routes this internally) |
 | `18086` | monerod | Tor | — | `--anonymous-inbound` bind target (Tor routes this internally) |
