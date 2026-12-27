@@ -11,6 +11,49 @@ builds. `v2.0.1` and `v2.0.1-YYYYMMDD` tags are Docker image tags — the
 upstream release. `v2.0.1-YYYYMMDD-<sha7>` adds the commit and is the immutable
 reference; a same-day rebuild can replace the plain date tag.
 
+## [Unreleased] — 2026-12-27
+
+Code-review remediation (review 2026-12-27).
+
+### Fixed
+
+- **The image could not build: the pinned Tor release was removed upstream again**
+  (review C1) — `TOR_VERSION` pinned `0.4.9.16-1~resolute+1`, which the Tor
+  Project has dropped from the `resolute` pool (only `0.4.9.18-1~resolute+1`
+  remains and the old `.deb` is 404). Bumped to the version in the pool;
+  `pr-tests` and the contract checker parse the pin from the Dockerfile, so
+  this is the only place it is written.
+- **The Docker Hub description sync failed silently** (review M1) — Docker Hub
+  rejects a `full_description` over 25,000 bytes (HTTP 400), and the README is
+  over that size, so the sync failed on every main push since 2026-10-05 while
+  `continue-on-error` kept the step green. The script now cuts at a section
+  boundary and links to GitHub for the rest, and a failed sync comments on the
+  CI-watch issue (#76).
+- **The Unraid template's restart policy and limits did nothing** (review M2) —
+  Unraid's dockerMan does not read a `Deploy/Resources` block or a
+  `RestartPolicy` tag, and adds no `--restart` of its own. They now go through
+  Extra Parameters (`--restart=unless-stopped --memory=6g --cpus=2`); the old
+  block is gone.
+- **Monero RPC port 18081 was published by default** (review L2) — it is now
+  commented out in `docker-compose.yml` and empty by default in the Unraid
+  template, matching the port table's "Optional" row.
+
+### Added
+
+- **Scheduled upstream-release tracker** (review L3) — `track-upstream.yml`
+  runs daily, and when upstream publishes a new semver-tagged release that is
+  not pinned in `gupax-checksums.txt` it opens a pull request adding the pin.
+  `update-upstream-pin.sh` reads the release's `SHA256SUMS`; fixture tests pin
+  append, idempotence and the missing-hash failure.
+- **`GUPAX_DEBUG` documented** (review L1) — README env table, `.env.example`,
+  the Unraid template (advanced) and the contract checker.
+
+### Changed
+
+- **`docker-publish.yml` passes the ref name, sha and verify tag via `env:`**
+  (review L4), not pasted into the shell script (same fix as the mirror
+  workflow's dispatch input).
+
 ## [Unreleased] — 2026-11-11
 
 ### Fixed
