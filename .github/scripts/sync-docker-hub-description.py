@@ -43,6 +43,41 @@ DH_URL = f"https://hub.docker.com/v2/repositories/{NAMESPACE}/{REPO}/"
 LOGIN_URL = "https://hub.docker.com/v2/users/login/"
 GH_README_URL = f"https://api.github.com/repos/{GITHUB_REPO}/readme"
 
+# Docker Hub rejects a PATCH whose full_description exceeds 25,000 bytes
+# (HTTP 400: "Exceeded max number of bytes 25000 - actual N"). Once the README
+# grew past that size the sync failed on every main push, while
+# continue-on-error kept the step green and the published description frozen
+# (review M1). fit_description() now cuts at a section boundary and links to
+# GitHub for the rest.
+MAX_DESCRIPTION_BYTES = 25000
+FULL_README_URL = f"https://github.com/{GITHUB_REPO}#readme"
+TRUNCATED_SUFFIX = (
+    "\n\n---\n\n"
+    "*The README is longer than Docker Hub's 25,000-byte description limit. "
+    f"Read the full README on GitHub: {FULL_README_URL}*"
+)
+
+
+def fit_description(markdown: str) -> str:
+    """Return markdown that fits Docker Hub's full_description byte limit."""
+    raw = markdown.encode("utf-8")
+    if len(raw) <= MAX_DESCRIPTION_BYTES:
+        return markdown
+
+    budget = MAX_DESCRIPTION_BYTES - len(TRUNCATED_SUFFIX.encode("utf-8"))
+    # decode with errors="ignore" so a cut through a multi-byte character
+    # never raises
+    head = raw[:budget].decode("utf-8", "ignore")
+    cut = head.rfind("\n## ")
+    if cut <= 0:
+        cut = head.rfind("\n\n")
+    if cut <= 0:
+        cut = len(head)
+    body = head[:cut].rstrip()
+    while body.endswith("---"):
+        body = body[:-3].rstrip()
+    return body + TRUNCATED_SUFFIX
+
 
 def die(msg, detail=None):
     print(f"ERROR: {msg}", file=sys.stderr)
@@ -139,7 +174,14 @@ def main():
     if not username or not token:
         die("DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be set")
 
-    markdown = fetch_readme(token)
+    raw_readme = fetch_readme(token)
+    markdown = fit_description(raw_readme)
+    if markdown != raw_readme:
+        print(
+            f"README is {len(raw_readme.encode('utf-8'))} bytes; Docker Hub caps "
+            f"full_description at {MAX_DESCRIPTION_BYTES} bytes — publishing a "
+            f"{len(markdown.encode('utf-8'))}-byte excerpt that links to GitHub"
+        )
     jwt = login(username, token)
     current = get_current(jwt).get("full_description") or ""
 

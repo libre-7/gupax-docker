@@ -87,6 +87,9 @@ jobs:
       - name: Detect-version fixtures (GUP-22)
         run: bash .github/scripts/test-detect-version.sh
 
+      - name: Docker Hub description size-guard fixtures (review M1)
+        run: python3 .github/scripts/test-sync-description.py
+
       - name: Runtime-user logic fixtures (GUP-01)
         run: bash .github/scripts/test-runtime-user.sh
 

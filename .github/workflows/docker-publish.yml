@@ -198,12 +198,31 @@ jobs:
         #
         # Only main: a branch build must not rewrite the public description with
         # branch content.
+        #
+        # `id: sync` exists so the failure-report step below can see the raw
+        # outcome: continue-on-error keeps the build green, but a failed sync
+        # must still be reported instead of silently freezing the description
+        # (review M1).
+        id: sync
         if: github.ref_name == 'main'
         continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: python3 .github/scripts/sync-docker-hub-description.py
+
+      - name: Report Docker Hub description sync failure
+        if: steps.sync.outcome == 'failure'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: 76,
+              body: `:rotating_light: **Docker Hub description sync failed** — the image was published, but Docker Hub's published README may be stale.\n\nWorkflow run: ${runUrl}\nBranch/commit: \`${context.ref}\` @ \`${context.sha}\`\n\n_This is an automated alert. Issue #76 is the permanent CI watch target — do not close it, or these alerts stop working._`
+            });
 
       - name: Alert on failure
         if: failure()
