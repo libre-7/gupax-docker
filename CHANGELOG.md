@@ -47,6 +47,18 @@ Code-review remediation (review 2026-12-27).
   append, idempotence and the missing-hash failure.
 - **`GUPAX_DEBUG` documented** (review L1) — README env table, `.env.example`,
   the Unraid template (advanced) and the contract checker.
+- **Tor pin auto-tracker** — `track-tor.yml` runs daily and opens a pull
+  request rotating `ARG TOR_VERSION` when the pinned version leaves the
+  Tor Project pool (it did twice in six weeks). The Dockerfile derives
+  the apt suite from the base image's `/etc/os-release` instead of
+  hardcoding `resolute`.
+- **GitHub Release per published build** — `docker-publish.yml` creates a
+  Release named after the date-stamped tag (`v2.0.1-YYYYMMDD`) with the
+  image digest, commit and the newest CHANGELOG section as notes.
+- **Build-provenance attestation + verification docs** — the publish
+  workflow records a SLSA attestation via `actions/attest-build-provenance`
+  (`gh attestation verify oci://…`), and `SECURITY.md` → "Verifying the
+  image" documents provenance, the BuildKit SPDX SBOM and digest pinning.
 
 ### Changed
 
