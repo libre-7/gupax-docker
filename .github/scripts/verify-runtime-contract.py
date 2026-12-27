@@ -227,6 +227,18 @@ check(
     "ARG TOR_VERSION" in pr_tests,
     "the CI assertion must parse the pin, not hardcode it",
 )
+check(
+    "Dockerfile derives the Tor apt suite from /etc/os-release",
+    "VERSION_CODENAME" in dockerfile and "resolute main" not in dockerfile,
+    "the Tor apt source line must read the base image codename, not hardcode it",
+)
+check(
+    "track-tor workflow and fixtures exist",
+    (ROOT / ".github/workflows/track-tor.yml").is_file()
+    and (ROOT / ".github/scripts/update-tor-pin.sh").is_file()
+    and (ROOT / ".github/scripts/test-tor-pin.sh").is_file(),
+    "the Tor pin tracker is missing",
+)
 
 # --------------------------------------------------------------------------
 # Probe timeout budget (review L18) — every internal timeout must stay below
