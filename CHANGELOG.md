@@ -53,6 +53,10 @@ Code-review remediation (review 2026-12-27).
 - **`docker-publish.yml` passes the ref name, sha and verify tag via `env:`**
   (review L4), not pasted into the shell script (same fix as the mirror
   workflow's dispatch input).
+- **The ShellCheck action's binary floated to v0.12.0** (2026-12-03), whose
+  new SC2337 rule failed the lint job on four pipes (three pre-existing, one
+  in the new tracker) with no code change. The four pipes now feed `grep` via
+  a here-string, and the action pins `version: v0.12.0`.
 
 ## [Unreleased] — 2026-11-11
 

@@ -29,6 +29,10 @@ jobs:
           # The previous `error` gate silently tolerated SC2086/SC2129 for months;
           # a gate that cannot fail on real findings is not a gate. See #73 (L5).
           severity: style
+          # Pin the ShellCheck binary. The action's default "stable" floated to
+          # v0.12.0 (2026-12-03), which added SC2337 and turned the lint job red
+          # with no code change; a fixed release keeps the gate reproducible.
+          version: v0.12.0
 
       - name: Hadolint (Dockerfile)
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0

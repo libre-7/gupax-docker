@@ -260,7 +260,7 @@ SCREEN_RESOLUTION=${SCREEN_RESOLUTION:-1920x1080x24}
 # Validate format: must be WxHxD with strictly positive integers.
 # Each component is matched as [1-9][0-9]* so degenerate values (0x0x0,
 # 0x1080x24) are rejected — Xvfb would fail obscurely on a zero dimension.
-if ! echo "$SCREEN_RESOLUTION" | grep -qE '^[1-9][0-9]*x[1-9][0-9]*x[1-9][0-9]*$'; then
+if ! grep -qE '^[1-9][0-9]*x[1-9][0-9]*x[1-9][0-9]*$' <<< "$SCREEN_RESOLUTION"; then
     echo "[!] Invalid SCREEN_RESOLUTION '$SCREEN_RESOLUTION' — using default 1920x1080x24"
     SCREEN_RESOLUTION="1920x1080x24"
 fi

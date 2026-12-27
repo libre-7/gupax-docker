@@ -90,7 +90,8 @@ fi
 # The default path (UID 999 = miner) and Unraid's 99 both already have a
 # passwd entry, so membership must be granted unconditionally.
 usermod -a -G gupax "$RUN_AS_USER" 2>/dev/null || true
-if ! id -nG "$RUN_AS_USER" 2>/dev/null | tr ' ' '\n' | grep -qx gupax; then
+RUN_AS_GROUPS=$(id -nG "$RUN_AS_USER" 2>/dev/null | tr ' ' '\n' || true)
+if ! grep -qx gupax <<< "$RUN_AS_GROUPS"; then
     die "user '$RUN_AS_USER' (UID $PUID) is not a member of the gupax group"
 fi
 

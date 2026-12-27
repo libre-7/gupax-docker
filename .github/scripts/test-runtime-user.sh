@@ -36,7 +36,9 @@ check_grep() {
     if grep -q "$1" "$2"; then report 0 "$3"; else report 1 "$3"; fi
 }
 check_member() {
-    if PATH="$BIN:$PATH" id -nG "$1" | tr ' ' '\n' | grep -qx gupax; then
+    local groups
+    groups=$(PATH="$BIN:$PATH" id -nG "$1" | tr ' ' '\n' || true)
+    if grep -qx gupax <<< "$groups"; then
         report 0 "$2"
     else
         report 1 "$2"

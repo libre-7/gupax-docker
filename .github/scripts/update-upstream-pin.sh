@@ -68,7 +68,7 @@ else
 fi
 
 HASH=$(printf '%s\n' "$SUMS" | awk -v a="$GUPAX_ASSET" '$2 == a { print $1; exit }')
-if ! printf '%s' "$HASH" | grep -Eq '^[0-9a-f]{64}$'; then
+if ! grep -Eq '^[0-9a-f]{64}$' <<< "$HASH"; then
     echo "ERROR: no valid SHA256 for $GUPAX_ASSET in the SHA256SUMS of $VERSION" >&2
     exit 1
 fi
