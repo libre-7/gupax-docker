@@ -30,7 +30,7 @@
   <Screenshot>https://raw.githubusercontent.com/libre-7/gupax-docker/main/icons/screenshot.jpg</Screenshot>
   <ExtraSearchTerms>monero xmr p2pool xmrig mining cryptocurrency noVNC</ExtraSearchTerms>
   <ReadMe>https://raw.githubusercontent.com/libre-7/gupax-docker/main/README.md</ReadMe>
-  <ExtraParams>--init --stop-timeout=30 --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=CHOWN</ExtraParams>
+  <ExtraParams>--init --stop-timeout=30 --restart=unless-stopped --memory=6g --cpus=2 --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=CHOWN</ExtraParams>
   <PostArgs></PostArgs>
 
   <Config Name="TOR_ENABLED" Target="TOR_ENABLED" Type="Variable" Default="false" Description="Start the Tor daemon (SOCKS5 127.0.0.1:9050). Nothing is routed through Tor until monerod is started with --tx-proxy=tor,127.0.0.1:9050." Mode="" Display="always" Required="false" Mask="false"/>
@@ -52,16 +52,9 @@
   <Config Name="Monero blockchain" Target="/home/miner/.bitmonero" Type="Path" Default="/mnt/user/appdata/gupax/monero" Mode="rw" Description="Monero blockchain data. In Gupax UI, go to Node tab and set database path to /home/miner/.bitmonero" Display="always" Required="false" Mask="false"/>
   <Config Name="Tor keys" Target="/home/miner/.tor" Type="Path" Default="/mnt/user/appdata/gupax/tor" Mode="rw" Description="Tor hidden service keys (keeps the same .onion address across container restarts)" Display="always" Required="false" Mask="false"/>
 
-  <Deploy>
-    <Resources>
-      <Limit>
-        <Memory>6144000</Memory>
-        <CPU>2</CPU>
-      </Limit>
-    </Resources>
-  </Deploy>
-
-  <RestartPolicy>unless-stopped</RestartPolicy>
+  <!-- Resource limits and the restart policy live in Extra Parameters:
+       Unraid's dockerMan does not read the Deploy/Resources or RestartPolicy
+       template tags and adds no restart flag of its own (review M2). -->
 
   <LogFile></LogFile>
   <LogDisplayFile>/dev/null</LogDisplayFile>
@@ -102,6 +95,11 @@
   RPC and pass `--confirm-external-bind`.
 - Memory limit raised from 4GB to 6GB: XMRig's RandomX dataset plus monerod
   during sync does not fit in 4GB, so the stack can be OOM-killed (exit 137).
+### 2026.12.27
+- Restart policy, 6 GB memory limit and 2 CPU limit now go through Extra
+  Parameters (`--restart=unless-stopped --memory=6g --cpus=2`). The old
+  Deploy block and RestartPolicy tag are not read by Unraid, so neither the
+  limits nor the restart policy actually applied.
   </Changes>
 
 </Container>

@@ -87,7 +87,7 @@ If you already have a Monero blockchain synced:
 
 ## Resource Limits
 
-The template sets recommended limits of **6GB RAM** and **2 CPU cores**. 4GB leaves no headroom for XMRig's RandomX dataset (~2.1 GB) plus monerod during sync, and can produce OOM kills (exit 137). The 6GB figure is an estimate from the component footprints — measure with `docker stats` on your own node before tightening it.
+The template applies **6GB RAM** and **2 CPU cores** through Extra Parameters (`--memory=6g --cpus=2`), and sets `--restart=unless-stopped` there too. Unraid's dockerMan does not read a template's Deploy/Resources block or a RestartPolicy tag, and adds no restart policy of its own — anything put in those tags silently does nothing, so the limits and the restart policy have to live in Extra Parameters (matching `docker-compose.yml`). 4GB leaves no headroom for XMRig's RandomX dataset (~2.1 GB) plus monerod during sync, and can produce OOM kills (exit 137). The 6GB figure is an estimate from the component footprints — measure with `docker stats` on your own node before tightening it.
 
 ## Submitting to Community Applications
 

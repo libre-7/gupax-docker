@@ -113,6 +113,42 @@ check("compose drops ALL capabilities", bool(re.search(r"cap_drop:\s*\n\s*-\s*AL
 check("CI smoke test drops ALL capabilities", "--cap-drop=ALL" in pr_tests)
 
 # --------------------------------------------------------------------------
+# Review M2 — restart policy and resource limits must live in Extra Parameters
+# --------------------------------------------------------------------------
+# Unraid's dockerMan reads neither a Deploy/Resources block nor a
+# RestartPolicy tag (verified against unraid/webgui Helpers.php: it builds
+# --memory= only from a top-level <Memory>, added in 7.4, and its docker
+# create command carries no --restart). Those tags silently did nothing.
+check(
+    "template sets the restart policy in Extra Parameters",
+    "--restart=unless-stopped" in template,
+    "dockerMan ignores a RestartPolicy tag and adds no --restart of its own",
+)
+check(
+    "template sets the memory limit in Extra Parameters",
+    "--memory=6g" in template,
+    "dockerMan ignores a Deploy/Resources block",
+)
+check(
+    "template sets the CPU limit in Extra Parameters",
+    "--cpus=2" in template,
+    "dockerMan ignores a Deploy/Resources block",
+)
+check(
+    "template carries no ignored Deploy/RestartPolicy elements",
+    "<Deploy>" not in template and "<RestartPolicy>" not in template,
+    "those template elements are silently ignored by Unraid dockerMan",
+)
+check(
+    "compose and template agree on the memory limit",
+    "memory: 6G" in compose and "--memory=6g" in template,
+)
+check(
+    "compose and template agree on the CPU limit",
+    "cpus: '2.0'" in compose and "--cpus=2" in template,
+)
+
+# --------------------------------------------------------------------------
 # GUP-10 — one builder only; a second push workflow reintroduces digest drift
 # --------------------------------------------------------------------------
 builders = sorted(
