@@ -73,6 +73,11 @@ jobs:
           # detect-gupax-version.sh uses GITHUB_TOKEN for Bearer auth to avoid
           # unauthenticated rate limits on GitHub's shared runner IP pool.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Ref and sha come through the environment, not interpolated into
+          # the shell script: a branch name can contain shell metacharacters
+          # (review L4, the same fix as the mirror workflow's L8).
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           bash .github/scripts/detect-gupax-version.sh
           # detect-gupax-version.sh writes release.env (VERSION + GUPAX_ASSET)
@@ -95,14 +100,14 @@ jobs:
           SHORT_SHA="${GITHUB_SHA:0:7}"
           echo "Detected Gupax version: $VERSION (tag: $VERSION_STRIPPED)"
           # Branch-aware tagging. Slashes -> hyphens (invalid in Docker tags).
-          SAFE_REF=$(echo "${{ github.ref_name }}" | tr '/' '-')
+          SAFE_REF=$(echo "$REF_NAME" | tr '/' '-')
           # Tag strategy:
           #   :latest / :2.0.1 / :v2.0.1       — moving, always latest build
           #   :v2.0.1-YYYYMMDD                — date convenience tag; a
           #                                     same-day rebuild replaces it
           #   :v2.0.1-YYYYMMDD-<sha7>         — immutable: build + commit
           #   :<sha>                          — commit-pinned, immutable
-          if [ "${{ github.ref_name }}" = "main" ]; then
+          if [ "$REF_NAME" = "main" ]; then
             TAGS=""
             for REPO in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
               TAGS="${TAGS}${REPO}:latest"$'\n'
@@ -110,11 +115,11 @@ jobs:
               TAGS="${TAGS}${REPO}:${VERSION}"$'\n'
               TAGS="${TAGS}${REPO}:${VERSION}-${BUILD_DATE}"$'\n'
               TAGS="${TAGS}${REPO}:${VERSION}-${BUILD_DATE}-${SHORT_SHA}"$'\n'
-              TAGS="${TAGS}${REPO}:${{ github.sha }}"$'\n'
+              TAGS="${TAGS}${REPO}:${COMMIT_SHA}"$'\n'
             done
           else
-            TAGS="${GHCR_IMAGE}:${SAFE_REF}"$'\n'"${GHCR_IMAGE}:${SAFE_REF}-${{ github.sha }}"$'\n'
-            TAGS="${TAGS}${DOCKERHUB_IMAGE}:${SAFE_REF}"$'\n'"${DOCKERHUB_IMAGE}:${SAFE_REF}-${{ github.sha }}"$'\n'
+            TAGS="${GHCR_IMAGE}:${SAFE_REF}"$'\n'"${GHCR_IMAGE}:${SAFE_REF}-${COMMIT_SHA}"$'\n'
+            TAGS="${TAGS}${DOCKERHUB_IMAGE}:${SAFE_REF}"$'\n'"${DOCKERHUB_IMAGE}:${SAFE_REF}-${COMMIT_SHA}"$'\n'
           fi
           echo "Tags:"
           echo "$TAGS"
@@ -123,10 +128,10 @@ jobs:
           # any other ref pushes :<safe-ref>-<sha> and no bare sha tag, so the
           # verify step used to inspect a tag that was never created and compare
           # two empty digests (#review L20).
-          if [ "${{ github.ref_name }}" = "main" ]; then
-            VERIFY_TAG="${{ github.sha }}"
+          if [ "$REF_NAME" = "main" ]; then
+            VERIFY_TAG="$COMMIT_SHA"
           else
-            VERIFY_TAG="${SAFE_REF}-${{ github.sha }}"
+            VERIFY_TAG="${SAFE_REF}-${COMMIT_SHA}"
           fi
           echo "Digest verification tag: $VERIFY_TAG"
           # Step outputs are the only reliable way to pass these to `with:`;
@@ -172,8 +177,11 @@ jobs:
         # This is what makes "identical image" a checked property instead of a
         # comment. The tag compared is the one this run actually pushed: a bare
         # :<sha> on main, :<ref>-<sha> on any other ref (#review L20).
+        env:
+          # Step output through env rather than interpolated into the shell
+          # (review L4): the tag is derived from the ref name.
+          VERIFY_TAG: ${{ steps.version.outputs.verify_tag }}
         run: |
-          VERIFY_TAG="${{ steps.version.outputs.verify_tag }}"
           if [ -z "$VERIFY_TAG" ]; then
             echo "FAIL: the version step produced no verification tag"
             exit 1
