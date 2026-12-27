@@ -182,7 +182,7 @@ if internal and docker_timeout:
 # Template variable coverage — every env var start.sh reads must be settable
 # --------------------------------------------------------------------------
 for var in ["TOR_ENABLED", "TOR_EXPOSE_RPC", "VNC_AUTH_TOKEN", "PUID", "PGID",
-            "MONERO_RPC_RESTRICTED", "SCREEN_RESOLUTION"]:
+            "MONERO_RPC_RESTRICTED", "SCREEN_RESOLUTION", "GUPAX_DEBUG"]:
     check(f"template exposes {var}", f'Target="{var}"' in template)
 
 # --------------------------------------------------------------------------

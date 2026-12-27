@@ -327,6 +327,7 @@ If you have an existing Monero blockchain on your Unraid server:
 | `MONERO_RPC_RESTRICTED` | No | `true` | Adds `--restricted-rpc` to the **recommended** monerod arguments printed at startup — you still paste them into Gupax → Node → Arguments and Save |
 | `MONERO_DATA_PATH` | No | `gupax-monero` | Path (volume name or host path) for Monero blockchain data |
 | `SCREEN_RESOLUTION` | No | `1920x1080x24` | Resolution for the virtual X display (WxHxD format) |
+| `GUPAX_DEBUG` | No | `false` | Print extra startup diagnostics (X keyboard repeat setting and input devices) to the container log — troubleshooting only |
 
 > **Note:** `GUPAX_VERSION` is managed automatically by the CI workflow — no manual configuration needed. The image is built with the newest **semver-tagged** (`v*.*.*`, non-prerelease) upstream Gupax release that ships a Linux x64 tarball. If upstream publishes a newer release under a non-semver tag, the build keeps the semver release but CI emits a `Upstream release skipped` warning naming the skipped tag. The resolved tag and asset, and whether its SHA256 is pinned in `gupax-checksums.txt`, are printed in the workflow log.
 

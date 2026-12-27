@@ -40,6 +40,7 @@
   <Config Name="PGID" Target="PGID" Type="Variable" Default="100" Description="Group ID for file permissions (Unraid default: 100)" Mode="" Display="advanced" Required="false" Mask="false"/>
   <Config Name="SCREEN_RESOLUTION" Target="SCREEN_RESOLUTION" Type="Variable" Default="1920x1080x24" Description="Display resolution for Gupax GUI inside the container (default: 1920x1080x24)" Mode="" Display="advanced" Required="false" Mask="false"/>
   <Config Name="MONERO_RPC_RESTRICTED" Target="MONERO_RPC_RESTRICTED" Type="Variable" Default="true" Description="Adds --restricted-rpc to the recommended monerod arguments printed at startup (you still paste them into Gupax Node Arguments). Set to false only if you need full RPC access for external wallets." Mode="" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="GUPAX_DEBUG" Target="GUPAX_DEBUG" Type="Variable" Default="false" Description="Print extra startup diagnostics (X keyboard repeat setting and input devices) to the container log. Troubleshooting only." Mode="" Display="advanced" Required="false" Mask="false"/>
 
   <Config Name="WebUI" Target="6080" Type="Port" Default="6080" Description="noVNC web interface - connect your browser here" Mode="tcp" Display="always" Required="false" Mask="false"/>
   <Config Name="VNC" Target="5900" Type="Port" Default="" Description="Direct VNC access. Leave empty (default) to keep 5900 unpublished; noVNC on 6080 already shows the GUI. Only set this if VNC_AUTH_TOKEN is set — without a token x11vnc listens on loopback only, so publishing the port does not expose an unauthenticated desktop." Mode="tcp" Display="advanced" Required="false" Mask="false"/>
@@ -100,6 +101,7 @@
   Parameters (`--restart=unless-stopped --memory=6g --cpus=2`). The old
   Deploy block and RestartPolicy tag are not read by Unraid, so neither the
   limits nor the restart policy actually applied.
+- GUPAX_DEBUG exposed as an advanced variable for startup diagnostics.
   </Changes>
 
 </Container>
