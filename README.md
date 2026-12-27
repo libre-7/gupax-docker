@@ -330,6 +330,8 @@ If you have an existing Monero blockchain on your Unraid server:
 
 > **Note:** `GUPAX_VERSION` is managed automatically by the CI workflow — no manual configuration needed. The image is built with the newest **semver-tagged** (`v*.*.*`, non-prerelease) upstream Gupax release that ships a Linux x64 tarball. If upstream publishes a newer release under a non-semver tag, the build keeps the semver release but CI emits a `Upstream release skipped` warning naming the skipped tag. The resolved tag and asset, and whether its SHA256 is pinned in `gupax-checksums.txt`, are printed in the workflow log.
 
+> **Note:** A daily scheduled workflow (`Track upstream Gupax release`) checks whether upstream has a newer release and opens a pull request that adds its pinned SHA256 to `gupax-checksums.txt`; merging that PR is what makes the next build from `main` verify and use the new release.
+
 ### Ports
 
 | Port | Service | Category | Map | Description |

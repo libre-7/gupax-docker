@@ -1,0 +1,58 @@
+name: Track upstream Gupax release
+
+# Nothing rebuilds the image when upstream publishes a new Gupax release: the
+# publish workflow only runs on a push to main or a manual dispatch. This
+# scheduled job watches upstream and opens a pull request that pins the new
+# release in gupax-checksums.txt (review L3). Merging that PR is what makes
+# the next main build verify and use the release.
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: track-upstream
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Detect a new upstream release and pin its hash
+        id: pin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/update-upstream-pin.sh
+
+      - name: Open the pin pull request
+        if: steps.pin.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.pin.outputs.version }}
+          ASSET: ${{ steps.pin.outputs.asset }}
+          SHA256: ${{ steps.pin.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/pin-gupax-${VERSION}"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch $BRANCH already exists on origin — a pin PR is already open"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add gupax-checksums.txt
+          git commit -m "chore: pin Gupax ${VERSION} (${ASSET})" \
+            -m "Detected by the scheduled upstream tracker. SHA256 from the release's SHA256SUMS: ${SHA256}"
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore: pin Gupax ${VERSION}" \
+            --body "$(printf 'The scheduled upstream tracker found a new Gupax release and added its pinned SHA256 to gupax-checksums.txt.\n\n- Release: %s\n- Linux asset: %s\n- SHA256: %s\n\nReview the digest (it comes from the release SHA256SUMS; cross-check against a second source if you can) and merge: the next main build will verify and use this release.' "$VERSION" "$ASSET" "$SHA256")"

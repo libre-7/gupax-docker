@@ -90,6 +90,9 @@ jobs:
       - name: Docker Hub description size-guard fixtures (review M1)
         run: python3 .github/scripts/test-sync-description.py
 
+      - name: Upstream pin fixtures (review L3)
+        run: bash .github/scripts/test-upstream-pin.sh
+
       - name: Runtime-user logic fixtures (GUP-01)
         run: bash .github/scripts/test-runtime-user.sh
 
