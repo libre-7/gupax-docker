@@ -66,7 +66,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # package itself (2025.08.08 is current). Bumping the keyring hash alongside a
 # Tor release will break the build — verify it against a freshly downloaded
 # keyring .deb instead.
-ARG TOR_VERSION=0.4.9.16-1~resolute+1
+ARG TOR_VERSION=0.4.9.18-1~resolute+1
 ARG TOR_KEYRING_SHA256=e5bd5c6442ead01e183838be611d6bdf04896ba299095fbb4dc5ab5fe8f19bf6
 RUN curl -fsSL https://deb.torproject.org/torproject.org/pool/main/d/deb.torproject.org-keyring/deb.torproject.org-keyring_2025.08.08_all.deb \
     -o /tmp/tor-keyring.deb \
