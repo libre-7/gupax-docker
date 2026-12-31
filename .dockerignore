@@ -29,7 +29,16 @@ Thumbs.db
 .env
 .env.*
 
+# Non-build directories and distribution/lint files. LICENSE, NOTICE,
+# gupax-checksums.txt, openbox-rc.xml, and the runtime .sh scripts stay
+# included.
+.github/
+templates/
+icons/
+ca_profile.xml
+.hadolint.yaml
+.yamllint
+
 # Remaining markdown at the repository root (CHANGELOG, SECURITY, CONTRIBUTING,
-# TODO). templates/ is excluded by the same rule; its XML is a distribution
-# artifact, not a build input.
+# TODO).
 *.md

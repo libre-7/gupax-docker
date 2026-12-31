@@ -32,6 +32,7 @@ Exit codes:
 """
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -51,15 +52,42 @@ GH_README_URL = f"https://api.github.com/repos/{GITHUB_REPO}/readme"
 # GitHub for the rest.
 MAX_DESCRIPTION_BYTES = 25000
 FULL_README_URL = f"https://github.com/{GITHUB_REPO}#readme"
+BLOB_BASE_URL = f"https://github.com/{GITHUB_REPO}/blob/main/"
 TRUNCATED_SUFFIX = (
     "\n\n---\n\n"
     "*The README is longer than Docker Hub's 25,000-byte description limit. "
     f"Read the full README on GitHub: {FULL_README_URL}*"
 )
 
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_FENCE_RE = re.compile(r"^\s*```")
+
+
+def rewrite_relative_links(markdown: str) -> str:
+    """Rewrite relative Markdown links to absolute GitHub URLs outside code blocks."""
+    out: list[str] = []
+    in_fence = False
+
+    def _replace(match: re.Match[str]) -> str:
+        label, target = match.group(1), match.group(2)
+        if target.startswith(("http://", "https://", "#", "mailto:")):
+            return match.group(0)
+        return f"[{label}]({BLOB_BASE_URL}{target.lstrip('./')})"
+
+    for line in markdown.splitlines(keepends=True):
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            out.append(line)
+        elif in_fence:
+            out.append(line)
+        else:
+            out.append(_MD_LINK_RE.sub(_replace, line))
+    return "".join(out)
+
 
 def fit_description(markdown: str) -> str:
-    """Return markdown that fits Docker Hub's full_description byte limit."""
+    """Return markdown with absolute links that fits Docker Hub's byte limit."""
+    markdown = rewrite_relative_links(markdown)
     raw = markdown.encode("utf-8")
     if len(raw) <= MAX_DESCRIPTION_BYTES:
         return markdown
@@ -86,7 +114,7 @@ def die(msg, detail=None):
     sys.exit(1)
 
 
-def fetch_readme(token):
+def fetch_readme(github_token=None):
     """Return the README markdown, preferring the checked-out file."""
     # In CI the repo is already checked out; use it so the sync publishes
     # exactly what was just committed (no extra API call, no base64 dance).
@@ -98,8 +126,8 @@ def fetch_readme(token):
     req = urllib.request.Request(
         GH_README_URL, headers={"Accept": "application/vnd.github.v3.raw"}
     )
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
+    if github_token:
+        req.add_header("Authorization", f"Bearer {github_token}")
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             raw = resp.read()
@@ -174,7 +202,7 @@ def main():
     if not username or not token:
         die("DOCKERHUB_USERNAME and DOCKERHUB_TOKEN must be set")
 
-    raw_readme = fetch_readme(token)
+    raw_readme = fetch_readme(os.environ.get("GITHUB_TOKEN"))
     markdown = fit_description(raw_readme)
     if markdown != raw_readme:
         print(

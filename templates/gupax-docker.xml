@@ -57,11 +57,9 @@
        Unraid's dockerMan does not read the Deploy/Resources or RestartPolicy
        template tags and adds no restart flag of its own (review M2). -->
 
-  <LogFile></LogFile>
-  <LogDisplayFile>/dev/null</LogDisplayFile>
-  <LogReader>true</LogReader>
-  <LogMaxSize>10M</LogMaxSize>
-  <LogMaxFile>3</LogMaxFile>
+  <!-- Container log rotation is managed globally in Unraid Settings -> Docker
+       (or via the log-opt Docker flag in Extra Parameters). LogMaxSize and
+       LogMaxFile tags are not mapped to Docker flags by dockerMan. -->
 
   <Changes>
 ### 2026.05.14
@@ -105,6 +103,14 @@
 - Monero RPC port 18081 is no longer published by default (compose and
   template): monerod binds loopback, so the mapping was inert unless RPC was
   rebound.
+### 2026.12.30
+- Hardened the GUI stack: Xvfb, openbox (minimal locked-down config), x11vnc,
+  websockify, D-Bus, and xdg-desktop-portal now run as the unprivileged runtime
+  user instead of root.
+- Removed unused `x11-apps` package, internal-only `EXPOSE` ports, and ignored
+  `LogMaxSize`/`LogMaxFile` template tags.
+- Bounded healthcheck probes (2s each under a 10s Docker timeout) and fixed
+  runtime group collisions on custom PGID changes.
   </Changes>
 
 </Container>

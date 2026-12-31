@@ -13,6 +13,8 @@ Exit:         0 = all checks pass, 1 = at least one failure
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -56,6 +58,7 @@ for var, default in [
     ("VNC_AUTH_TOKEN", ""),
     ("MONERO_RPC_RESTRICTED", "true"),
     ("SCREEN_RESOLUTION", "1920x1080x24"),
+    ("GUPAX_DEBUG", "false"),
 ]:
     needle = f'${{{var}:-{default}}}'
     check(
@@ -241,10 +244,11 @@ check(
 )
 
 # --------------------------------------------------------------------------
-# Probe timeout budget (review L18) — every internal timeout must stay below
-# Docker's HEALTHCHECK timeout, not just the noVNC probe
+# Probe timeout budget (review L18, audit M3) — internal timeouts must stay
+# below Docker's HEALTHCHECK timeout individually and combined
 # --------------------------------------------------------------------------
 if docker_timeout:
+    docker_t = int(docker_timeout.group(1))
     probe_timeouts = {
         "healthcheck.sh": [int(t) for t in re.findall(r"timeout=(\d+)", healthcheck)],
         "tor-bootstrap-check.sh": [int(t) for t in re.findall(r"timeout=(\d+)", tor_check)],
@@ -254,9 +258,109 @@ if docker_timeout:
         if values:
             check(
                 f"{name} timeouts are below Docker's probe timeout",
-                all(v < int(docker_timeout.group(1)) for v in values),
-                f"found {values}s vs Docker {docker_timeout.group(1)}s",
+                all(v < docker_t for v in values),
+                f"found {values}s vs Docker {docker_t}s",
             )
+    if all(probe_timeouts.values()):
+        combined = sum(max(v) for v in probe_timeouts.values())
+        check(
+            "combined HTTP + Tor probe timeouts fit inside Docker's timeout",
+            combined < docker_t,
+            f"combined={combined}s vs Docker {docker_t}s",
+        )
+
+check(
+    "healthcheck.sh bounds xset with timeout",
+    re.search(r"\btimeout\s+\d+\s+xset\b", healthcheck) is not None,
+    "xset q must be wrapped in timeout so a wedged Xvfb fails with diagnostics",
+)
+check(
+    "healthcheck.sh bounds xdotool with timeout",
+    re.search(r"\btimeout\s+\d+\s+xdotool\b", healthcheck) is not None,
+    "xdotool must be wrapped in timeout so a wedged Xvfb fails with diagnostics",
+)
+check(
+    "healthcheck.sh bounds all nc probes with -w",
+    all("-w " in ln for ln in healthcheck.splitlines() if re.search(r"\bnc\s+-z\b", ln)),
+    "every `nc -z` call must pass -w <seconds>",
+)
+
+# --------------------------------------------------------------------------
+# Audit L3 — internal-only ports must not be EXPOSEd in Dockerfile
+# --------------------------------------------------------------------------
+exposed_ports = set()
+for ln in dockerfile.splitlines():
+    stripped = ln.strip()
+    if stripped.startswith("EXPOSE "):
+        exposed_ports.update(stripped.split()[1:])
+internal_exposed = sorted(exposed_ports & {"18083", "18084", "18086", "9050", "9051"})
+check(
+    "Dockerfile does not EXPOSE internal-only ports",
+    not internal_exposed,
+    f"internal-only ports exposed: {internal_exposed}",
+)
+
+# --------------------------------------------------------------------------
+# Audit L4 — template carries no ignored log-rotation elements
+# --------------------------------------------------------------------------
+check(
+    "template carries no ignored LogMaxSize/LogMaxFile elements",
+    "<LogMaxSize>" not in template and "<LogMaxFile>" not in template,
+    "Unraid dockerMan does not map those tags to --log-opt",
+)
+
+# --------------------------------------------------------------------------
+# Audit C1 — every inline actions/github-script block must parse as JS
+# --------------------------------------------------------------------------
+def extract_script_blocks(wf_text: str) -> list[str]:
+    blocks: list[str] = []
+    lines = wf_text.splitlines()
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^([ \t]*)script:\s*\|\s*$", lines[i])
+        if not m:
+            i += 1
+            continue
+        key_indent = len(m.group(1))
+        i += 1
+        body: list[str] = []
+        while i < len(lines):
+            ln = lines[i]
+            if not ln.strip():
+                body.append("")
+                i += 1
+                continue
+            cur_indent = len(ln) - len(ln.lstrip(" \t"))
+            if cur_indent <= key_indent:
+                break
+            body.append(ln)
+            i += 1
+        non_empty = [len(b) - len(b.lstrip(" \t")) for b in body if b.strip()]
+        if non_empty:
+            strip_n = min(non_empty)
+            blocks.append("\n".join(b[strip_n:] if len(b) >= strip_n else "" for b in body))
+    return blocks
+
+
+node_bin = shutil.which("node")
+check("node is available to syntax-check workflow JS blocks", node_bin is not None)
+if node_bin:
+    js_blocks = 0
+    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for js in extract_script_blocks(wf.read_text(encoding="utf-8")):
+            js_blocks += 1
+            proc = subprocess.run(
+                [node_bin, "--input-type=module", "--check"],
+                input=f"async function f() {{\n{js}\n}}\n",
+                text=True,
+                capture_output=True,
+            )
+            check(
+                f"{wf.name} github-script block #{js_blocks} is valid JS",
+                proc.returncode == 0,
+                proc.stderr.strip().splitlines()[0] if proc.stderr.strip() else "syntax error",
+            )
+    check("found at least one inline github-script block", js_blocks > 0)
 
 # --------------------------------------------------------------------------
 print()

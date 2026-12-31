@@ -186,14 +186,17 @@ else
     report 1 "1000/1000 setup exits 0"
 fi
 
-# --- 4. restart with a changed PUID must not reuse the old account -----------
+# --- 4. restart with changed PUID/PGID must not collide with old names -------
 reset_db
 echo 'gupax:1000:1000:test' >>"$DB/passwd"
+echo 'gupax-run:1000' >>"$DB/group"
 if run_setup 1001 1001; then
     check_member gupax-1001 \
         "changed PUID creates gupax-1001 (not the stale gupax account)"
+    check_grep '^gupax-run-1001:1001' "$DB/group" \
+        "changed PGID creates gupax-run-1001 (no gupax-run collision)"
 else
-    report 1 "changed PUID setup exits 0"
+    report 1 "changed PUID/PGID setup exits 0"
 fi
 
 # --- 5. invalid input fails closed ------------------------------------------

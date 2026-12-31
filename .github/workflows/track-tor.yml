@@ -5,8 +5,8 @@ name: Track Tor apt pin
 # rotated out the build fails at apt (twice in six weeks: 0.4.9.14 -> 16 -> 18).
 # This daily job checks the pool named by the pin's suite and opens a pull
 # request that bumps ARG TOR_VERSION to the newest version of that suite when
-# the pinned one is gone. PR Tests rebuilds the image against the new pin
-# before merge.
+# the pinned one is removed or superseded. PR Tests rebuilds the image against
+# the new pin before merge (requires PIN_BOT_TOKEN so GitHub triggers CI).
 
 on:
   schedule:
@@ -16,6 +16,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write  # failure alert comments on the CI watch issue (#76)
 
 concurrency:
   group: track-tor
@@ -27,6 +28,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # PRs opened with GITHUB_TOKEN do not trigger on: pull_request workflows.
+          # Configure PIN_BOT_TOKEN (fine-grained PAT or GitHub App token with
+          # contents: write and pull-requests: write) so PR Tests runs on bot PRs.
+          token: ${{ secrets.PIN_BOT_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Check the pinned Tor version against the pool
         id: pin
@@ -35,25 +41,48 @@ jobs:
       - name: Open the pin pull request
         if: steps.pin.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PIN_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_PIN_BOT_TOKEN: ${{ secrets.PIN_BOT_TOKEN != '' }}
           OLD: ${{ steps.pin.outputs.old }}
           NEW: ${{ steps.pin.outputs.new }}
           SUITE: ${{ steps.pin.outputs.suite }}
+          REASON: ${{ steps.pin.outputs.reason }}
         run: |
           set -euo pipefail
+          if [ "$HAS_PIN_BOT_TOKEN" != "true" ]; then
+            echo "::warning title=PIN_BOT_TOKEN unset::Opening PR with GITHUB_TOKEN; GitHub Actions will not trigger PR Tests automatically until PIN_BOT_TOKEN is configured."
+          fi
           SAFE=$(printf '%s' "$NEW" | tr '~+' '--')
           BRANCH="chore/pin-tor-${SAFE}"
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
             echo "Branch $BRANCH already exists on origin — a pin PR is already open"
             exit 0
           fi
+          if [ "$REASON" = "removed" ]; then
+            DETAIL="The Tor Project removed ${OLD} from the ${SUITE} pool; the latest version for that suite is ${NEW}."
+          else
+            DETAIL="A newer Tor version (${NEW}) is available in the ${SUITE} pool (current pin: ${OLD})."
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
           git add Dockerfile
           git commit -m "build: rotate the Tor pin to ${NEW} (${SUITE})" \
-            -m "The Tor Project removed ${OLD} from the ${SUITE} pool; the latest version for that suite is ${NEW}."
+            -m "$DETAIL"
           git push -u origin "$BRANCH"
           gh pr create --base main --head "$BRANCH" \
             --title "build: rotate the Tor pin to ${NEW}" \
-            --body "$(printf 'The scheduled Tor tracker found that the pinned version is no longer in the pool.\n\n- Old pin: %s\n- New pin: %s\n- Suite: %s\n\nPR Tests rebuilds the image against the new pin before merge.' "$OLD" "$NEW" "$SUITE")"
+            --body "$(printf 'The scheduled Tor tracker found an updated Tor version in the pool.\n\n- Old pin: %s\n- New pin: %s\n- Suite: %s\n- Reason: %s\n\n%s\n\nPR Tests rebuilds the image against the new pin before merge.' "$OLD" "$NEW" "$SUITE" "$REASON" "$DETAIL")"
+
+      - name: Alert on failure
+        if: failure()
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: 76,  // CI watch — keep open, see its body
+              body: `:rotating_light: **Track Tor apt pin failed**.\n\nWorkflow run: ${runUrl}\n\n_This is an automated alert. Issue #76 is the permanent CI watch target — do not close it, or these alerts stop working._`
+            });

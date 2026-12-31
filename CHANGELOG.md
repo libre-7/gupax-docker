@@ -11,7 +11,68 @@ builds. `v2.0.1` and `v2.0.1-YYYYMMDD` tags are Docker image tags — the
 upstream release. `v2.0.1-YYYYMMDD-<sha7>` adds the commit and is the immutable
 reference; a same-day rebuild can replace the plain date tag.
 
-## [Unreleased] — 2026-12-27
+## [v2.0.1-20261230] — 2026-12-30
+
+Project audit remediation.
+
+### Security
+
+- **GUI, VNC, noVNC, D-Bus, and portal stack now run unprivileged** (audit H1)
+  — `Xvfb`, `openbox`, `x11vnc`, `websockify`, `dbus-launch`, and
+  `xdg-desktop-portal` all launch as the runtime `PUID:PGID` user via `gosu`
+  instead of root. Openbox loads a minimal locked-down config
+  (`openbox-rc.xml`) with no root-click menus or launcher exec keybindings.
+  Running D-Bus as the runtime UID also fixes `EXTERNAL` UID auth between Gupax
+  and the session bus/portal.
+- **Stop leaking `DOCKERHUB_TOKEN` to GitHub's API on README fallback**
+  (audit M1) — `sync-docker-hub-description.py` now passes `GITHUB_TOKEN` to
+  `fetch_readme()`, and rewrites relative Markdown links (outside fenced code
+  blocks) to absolute GitHub blob URLs before publishing to Docker Hub.
+
+### Fixed
+
+- **Registry failure alert crashed with a JS `SyntaxError`** (audit C1) —
+  replaced a YAML `#` comment with `//` inside `docker-publish.yml`'s
+  `Alert on failure` `actions/github-script` block, and added a `node --check`
+  gate in `verify-runtime-contract.py` for every inline `github-script` block.
+- **Automated pin-bump PRs can now trigger `PR Tests`** (audit H2) —
+  `track-tor.yml` and `track-upstream.yml` use `secrets.PIN_BOT_TOKEN` (falling
+  back to `GITHUB_TOKEN` with an explicit warning when unset) and post failure
+  alerts to issue `#76`.
+- **`GUPAX_DEBUG` wired into `docker-compose.yml`** (audit M2) — added
+  `GUPAX_DEBUG: "${GUPAX_DEBUG:-false}"` plus compose `.env` and contract
+  assertions.
+- **Healthcheck sequential timeout budget bounded** (audit M3) — raised
+  Docker's `HEALTHCHECK --timeout` to `10s`, lowered HTTP and Tor socket probes
+  to `2s`, switched the noVNC probe to `127.0.0.1`, wrapped `xset`/`xdotool` in
+  `timeout 2`, added `-w 2` to `nc -z`, and hardened `/proc/<pid>/stat` parsing.
+- **Same-day GitHub Releases updated instead of silently skipped** (audit M4) —
+  `docker-publish.yml`'s `release` job now includes the immutable
+  `-<sha7>` tag, updates existing same-day release notes via `gh release edit`,
+  and uses versioned `CHANGELOG.md` headings.
+- **`setup-runtime-user.sh` group name collision on `PGID` change** (audit M5)
+  — disambiguates `gupax-run-<PGID>` when `gupax-run` already exists; CI now
+  also tests absent ID pair `1234/1234` and `1234/1234 → 1235/1235`.
+- **Tor and VNC startup edge cases in `start.sh`** (audit L1) — `torrc` is now
+  chowned to `debian-tor`, wait loops abort immediately if Tor exits, the VNC
+  `passwdfile` wait polls port `5900` instead of sleeping blindly, and startup
+  failure exits run `cleanup`.
+
+### Changed
+
+- **Pin trackers cover local defaults and proactive Tor bumps** (audit L2) —
+  `update-upstream-pin.sh` also updates `ARG GUPAX_VERSION` and
+  `ARG GUPAX_ASSET` in `Dockerfile`; `update-tor-pin.sh` rotates
+  `ARG TOR_VERSION` when a newer version appears in the suite pool (not only
+  after removal).
+- **Packaging and docs hygiene** (audit L3, L4) — removed unused `x11-apps`
+  from `Dockerfile`, stopped `EXPOSE`ing internal-only ports (`18083`, `18084`,
+  `18086`, `9050`), tightened `.dockerignore`, scrubbed the LAN IP from
+  `CONTRIBUTING.md`, aligned `README.md`'s Tor banner and UID 99 (`gupax`)
+  docs, and removed ignored `<LogMaxSize>`/`<LogMaxFile>` tags from the Unraid
+  template.
+
+## [v2.0.1-20261227] — 2026-12-27
 
 Code-review remediation (review 2026-12-27).
 
@@ -301,7 +362,7 @@ assertion listed here.
 - **Newer non-semver releases were skipped silently** (GUP-22) — the detector
   emits a warning naming the skipped tag; fixtures pin the behaviour.
 
-## [Unreleased] — 2026-10-05
+## [v2.0.1-20261005] — 2026-10-05
 
 Base image migration (closes #84):
 

@@ -25,6 +25,7 @@ services:
       VNC_AUTH_TOKEN: "${VNC_AUTH_TOKEN:-}"
       MONERO_RPC_RESTRICTED: "${MONERO_RPC_RESTRICTED:-true}"
       SCREEN_RESOLUTION: "${SCREEN_RESOLUTION:-1920x1080x24}"
+      GUPAX_DEBUG: "${GUPAX_DEBUG:-false}"
     volumes:
       - gupax-data:/home/miner/.local/share/gupax       # Gupax config + state + runtime binaries
       - ${MONERO_DATA_PATH:-gupax-monero}:/home/miner/.bitmonero  # Blockchain

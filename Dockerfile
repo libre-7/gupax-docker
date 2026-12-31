@@ -105,7 +105,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     dbus \
     xdg-desktop-portal \
     xdg-desktop-portal-gtk \
-    x11-apps \
     xinput \
     xdotool \
     # Record where apt resolved tor from before the lists are deleted; the
@@ -215,9 +214,11 @@ LABEL org.opencontainers.image.title="gupax-docker" \
 # Create index.html redirect at build time (avoids any runtime permission issues)
 RUN echo '<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=vnc.html"></head><body><a href="vnc.html">Click to connect</a></body></html>' > /usr/share/novnc/index.html
 
-# Copy runtime scripts. setup-runtime-user.sh must be present before start.sh
-# runs; tor-bootstrap-check.sh is used by the HEALTHCHECK.
+# Copy runtime scripts and minimal locked-down Openbox config.
+# setup-runtime-user.sh must be present before start.sh runs;
+# tor-bootstrap-check.sh is used by the HEALTHCHECK.
 COPY start.sh healthcheck.sh setup-runtime-user.sh tor-bootstrap-check.sh /usr/local/bin/
+COPY --chmod=644 openbox-rc.xml /usr/local/share/gupax-docker/openbox-rc.xml
 RUN chmod +x /usr/local/bin/start.sh /usr/local/bin/healthcheck.sh \
     /usr/local/bin/setup-runtime-user.sh /usr/local/bin/tor-bootstrap-check.sh
 
@@ -229,8 +230,9 @@ COPY LICENSE NOTICE /usr/share/doc/gupax-docker/
 
 EXPOSE 6080 5900
 EXPOSE 3333 37889 18080 18081
-# Internal-only ports (documented for debugging — not mapped to host)
-EXPOSE 18083 18084 18086 9050
+# Internal-only ports (loopback/Tor — deliberately NOT EXPOSEd so `docker run -P`
+# cannot publish them): 18083 (ZMQ pub), 18084 (Tor HS virtual), 18086
+# (monerod anonymous-inbound), 9050 (Tor SOCKS5), 9051 (Tor ControlPort).
 
 # Pre-create .bitmonero directory with miner ownership.
 # No .bitmonero symlink needed — monerod resolves its data directory via $HOME
@@ -243,12 +245,15 @@ EXPOSE 18083 18084 18086 9050
 RUN mkdir -p /home/miner/.bitmonero && chown miner:miner /home/miner/.bitmonero
 
 # Container starts as root so start.sh can fix volume permissions.
-# start.sh drops to the miner user via gosu before launching Gupax.
+# start.sh drops to the runtime user via gosu for Tor, Xvfb, openbox, x11vnc,
+# websockify, D-Bus, xdg-desktop-portal, and Gupax.
 WORKDIR /home/miner
 
 # Health check — verifies noVNC + VNC + Gupax, plus Tor if enabled.
 # Exec form (JSON array) avoids hadolint DL3025.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+# Timeout is 10s so the sequential 2s probes (noVNC, nc, xset, xdotool, Tor)
+# fit comfortably with room to print a FAIL diagnostic before Docker kills it.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
   CMD ["/usr/local/bin/healthcheck.sh"]
 
 ENTRYPOINT ["/usr/local/bin/start.sh"]

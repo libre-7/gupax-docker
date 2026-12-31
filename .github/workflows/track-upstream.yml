@@ -14,6 +14,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write  # failure alert comments on the CI watch issue (#76)
 
 concurrency:
   group: track-upstream
@@ -25,6 +26,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # PRs opened with GITHUB_TOKEN do not trigger on: pull_request workflows.
+          # Configure PIN_BOT_TOKEN (fine-grained PAT or GitHub App token with
+          # contents: write and pull-requests: write) so PR Tests runs on bot PRs.
+          token: ${{ secrets.PIN_BOT_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Detect a new upstream release and pin its hash
         id: pin
@@ -35,12 +41,16 @@ jobs:
       - name: Open the pin pull request
         if: steps.pin.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PIN_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_PIN_BOT_TOKEN: ${{ secrets.PIN_BOT_TOKEN != '' }}
           VERSION: ${{ steps.pin.outputs.version }}
           ASSET: ${{ steps.pin.outputs.asset }}
           SHA256: ${{ steps.pin.outputs.sha256 }}
         run: |
           set -euo pipefail
+          if [ "$HAS_PIN_BOT_TOKEN" != "true" ]; then
+            echo "::warning title=PIN_BOT_TOKEN unset::Opening PR with GITHUB_TOKEN; GitHub Actions will not trigger PR Tests automatically until PIN_BOT_TOKEN is configured."
+          fi
           BRANCH="chore/pin-gupax-${VERSION}"
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
             echo "Branch $BRANCH already exists on origin — a pin PR is already open"
@@ -49,10 +59,23 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git add gupax-checksums.txt
+          git add gupax-checksums.txt Dockerfile
           git commit -m "chore: pin Gupax ${VERSION} (${ASSET})" \
             -m "Detected by the scheduled upstream tracker. SHA256 from the release's SHA256SUMS: ${SHA256}"
           git push -u origin "$BRANCH"
           gh pr create --base main --head "$BRANCH" \
             --title "chore: pin Gupax ${VERSION}" \
-            --body "$(printf 'The scheduled upstream tracker found a new Gupax release and added its pinned SHA256 to gupax-checksums.txt.\n\n- Release: %s\n- Linux asset: %s\n- SHA256: %s\n\nReview the digest (it comes from the release SHA256SUMS; cross-check against a second source if you can) and merge: the next main build will verify and use this release.' "$VERSION" "$ASSET" "$SHA256")"
+            --body "$(printf 'The scheduled upstream tracker found a new Gupax release, added its pinned SHA256 to gupax-checksums.txt, and updated the Dockerfile default build args.\n\n- Release: %s\n- Linux asset: %s\n- SHA256: %s\n\nReview the digest (it comes from the release SHA256SUMS; cross-check against a second source if you can) and merge: the next main build will verify and use this release.' "$VERSION" "$ASSET" "$SHA256")"
+
+      - name: Alert on failure
+        if: failure()
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: 76,  // CI watch — keep open, see its body
+              body: `:rotating_light: **Track upstream Gupax release failed**.\n\nWorkflow run: ${runUrl}\n\n_This is an automated alert. Issue #76 is the permanent CI watch target — do not close it, or these alerts stop working._`
+            });

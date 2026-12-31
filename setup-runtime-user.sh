@@ -57,7 +57,11 @@ if [ -z "$RUN_AS_USER" ]; then
     # group entry; when the host GID is not present in the image, create one.
     RUN_AS_GROUP=$(getent group "$PGID" | cut -d: -f1 || true)
     if [ -z "$RUN_AS_GROUP" ]; then
-        groupadd -g "$PGID" gupax-run 2>/dev/null || true
+        NEW_GROUP=gupax-run
+        if getent group gupax-run >/dev/null 2>&1; then
+            NEW_GROUP="gupax-run-$PGID"
+        fi
+        groupadd -g "$PGID" "$NEW_GROUP" 2>/dev/null || true
         RUN_AS_GROUP=$(getent group "$PGID" | cut -d: -f1 || true)
         [ -n "$RUN_AS_GROUP" ] || die "could not create a group for GID $PGID"
     fi
@@ -87,8 +91,9 @@ if [ -z "$RUN_AS_USER" ]; then
     fi
 fi
 
-# The default path (UID 999 = miner) and Unraid's 99 both already have a
-# passwd entry, so membership must be granted unconditionally.
+# The default path (UID 999 = miner) and Ubuntu's built-in 1000 (`ubuntu`)
+# already have passwd entries, so group membership must be granted
+# unconditionally. (Unraid's UID 99 is absent in Ubuntu and created as `gupax`.)
 usermod -a -G gupax "$RUN_AS_USER" 2>/dev/null || true
 RUN_AS_GROUPS=$(id -nG "$RUN_AS_USER" 2>/dev/null | tr ' ' '\n' || true)
 if ! grep -qx gupax <<< "$RUN_AS_GROUPS"; then
