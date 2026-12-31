@@ -63,6 +63,7 @@ jobs:
           VNC_AUTH_TOKEN=testtoken
           MONERO_RPC_RESTRICTED=false
           SCREEN_RESOLUTION=1280x720x24
+          GUPAX_DEBUG=true
           EOF
           docker compose config --format json > rendered.json
           python3 - <<'PY'
@@ -76,6 +77,7 @@ jobs:
               "VNC_AUTH_TOKEN": "testtoken",
               "MONERO_RPC_RESTRICTED": "false",
               "SCREEN_RESOLUTION": "1280x720x24",
+              "GUPAX_DEBUG": "true",
           }
           bad = {k: (env.get(k), v) for k, v in expected.items() if env.get(k) != v}
           if bad:
@@ -207,6 +209,28 @@ jobs:
           fi
           echo "PASS: Gupax is non-root (UID $GUPAX_UID)"
 
+      - name: Verify GUI stack runs unprivileged (audit H1)
+        run: |
+          GUPAX_PID=$(docker exec gupax-test pgrep -f gupax/gupax | head -1)
+          GUPAX_UID=$(docker exec gupax-test stat -c '%u' "/proc/$GUPAX_PID")
+          for proc in Xvfb openbox x11vnc websockify dbus-daemon xdg-desktop-portal; do
+            if [ "${#proc}" -le 15 ]; then
+              PIDS=$(docker exec gupax-test pgrep -x "$proc" || docker exec gupax-test pgrep -f "$proc" || true)
+            else
+              PIDS=$(docker exec gupax-test pgrep -f "$proc" || true)
+            fi
+            [ -n "$PIDS" ] || { echo "FAIL: process $proc not found"; exit 1; }
+            for p in $PIDS; do
+              PU=$(docker exec gupax-test stat -c '%u' "/proc/$p")
+              echo "$proc PID $p running as UID $PU"
+              if [ "$PU" = "0" ] || [ "$PU" != "$GUPAX_UID" ]; then
+                echo "FAIL: $proc PID $p runs as UID $PU (expected non-root UID $GUPAX_UID)"
+                exit 1
+              fi
+            done
+          done
+          echo "PASS: Xvfb, openbox, x11vnc, websockify, dbus-daemon, and xdg-desktop-portal all run as UID $GUPAX_UID"
+
       - name: Verify the gupax group exists on the default UID path (GUP-01)
         # The original bug: the default UID already existed as `miner`, so the
         # user-creation block was skipped and no gupax group was created.
@@ -218,16 +242,13 @@ jobs:
             'id -nG "$(id -un miner)" | tr " " "\n" | grep -qx gupax'
           echo "PASS: the default runtime user (miner) is a member of the gupax group"
 
-      - name: User setup matrix 999/999, 99/100, 1000/1000 (GUP-01)
-        # PUID=99/PGID=100 (Unraid) and PUID=1000/PGID=1000 (typical host user)
-        # were never exercised. The 1000/1000 case used to fail because
-        # `useradd -g 1000` requires an existing group.
-        #
-        # Setup and assertion run in the SAME container: useradd writes only
-        # that container's /etc, so a separate `docker run` would not see it.
+      - name: User setup matrix 999/999, 99/100, 1000/1000, 1234/1234 + PGID change (GUP-01, audit M5)
+        # Ubuntu 26.04 ships UID/GID 1000 as `ubuntu`, so 1234/1234 exercises
+        # the absent-group creation path and 1234->1235 exercises the gupax-run
+        # collision fix when a container restarts with a different custom PGID.
         run: |
           set -e
-          for pair in "999 999" "99 100" "1000 1000"; do
+          for pair in "999 999" "99 100" "1000 1000" "1234 1234"; do
             set -- $pair
             echo "--- PUID=$1 PGID=$2"
             docker run --rm -e PUID="$1" -e PGID="$2" --entrypoint bash \
@@ -240,7 +261,18 @@ jobs:
                 echo "OK: $USER_NAME (UID $PUID) is in gupax"
               '
           done
-          echo "PASS: all three UID/GID configurations resolve and join gupax"
+          echo "--- PUID/PGID change: 1234/1234 -> 1235/1235"
+          docker run --rm --entrypoint bash gupax-docker:pr-test -c '
+            set -e
+            PUID=1234 PGID=1234 /usr/local/bin/setup-runtime-user.sh
+            PUID=1235 PGID=1235 /usr/local/bin/setup-runtime-user.sh
+            USER_NAME=$(getent passwd 1235 | cut -d: -f1)
+            GROUP_NAME=$(getent group 1235 | cut -d: -f1)
+            [ -n "$USER_NAME" ] && [ -n "$GROUP_NAME" ]
+            id -nG "$USER_NAME" | tr " " "\n" | grep -qx gupax
+            echo "OK: $USER_NAME (1235:$GROUP_NAME) created without collision"
+          '
+          echo "PASS: all UID/GID configurations and PGID change resolve and join gupax"
 
       - name: XMRig launch path runs unprivileged (GUP-01/GUP-08)
         # Gupax spawns XMRig through pkexec. There is no NOPASSWD sudo rule any
@@ -313,7 +345,7 @@ jobs:
           docker logs gupax-test
           exit 1
 
-      - name: Verify Tor runs as debian-tor (GUP-13)
+      - name: Verify Tor runs as debian-tor and owns torrc (GUP-13, audit L1)
         run: |
           TOR_USER=$(docker exec gupax-test ps -o user= -C tor | tr -d ' ')
           echo "Tor process user: $TOR_USER"
@@ -322,7 +354,13 @@ jobs:
             docker exec gupax-test cat /home/miner/.tor/torrc || true
             exit 1
           fi
-          echo "PASS: Tor is unprivileged"
+          TORRC_OWNER=$(docker exec gupax-test stat -c '%U' /home/miner/.tor/torrc)
+          echo "torrc owner: $TORRC_OWNER"
+          if [ "$TORRC_OWNER" != "debian-tor" ]; then
+            echo "FAIL: /home/miner/.tor/torrc is owned by '$TORRC_OWNER', expected debian-tor"
+            exit 1
+          fi
+          echo "PASS: Tor is unprivileged and owns its torrc"
 
       - name: Verify wallet RPC is NOT published on the hidden service by default (GUP-04)
         run: |
@@ -451,7 +489,10 @@ jobs:
       - name: Health check detects dead VNC stack (M1 regression test)
         # Final test — the container is sacrificed by design.
         run: |
-          docker exec gupax-test pkill -x x11vnc
+          # x11vnc now runs as the runtime UID and CAP_KILL is dropped.
+          X11VNC_UID=$(docker exec gupax-test sh -c 'ps -o uid= -C x11vnc | tr -d " " | head -1')
+          [ -n "$X11VNC_UID" ] || { echo "FAIL: no x11vnc process found"; exit 1; }
+          docker exec -u "$X11VNC_UID" gupax-test pkill -x x11vnc
           # HEALTHCHECK: interval 30s, retries 3 → worst case ~90s to flip
           # to unhealthy. Poll for up to 120s.
           for i in $(seq 1 24); do

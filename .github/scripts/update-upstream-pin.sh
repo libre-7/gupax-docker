@@ -17,7 +17,7 @@
 #
 # Test seams: GUPAX_RELEASES_FILE (passed through to detect-gupax-version.sh),
 # GUPAX_SHA256SUMS_FILE (local sums instead of the download), GUPAX_PIN_FILE
-# (alternate pin file).
+# (alternate pin file), GUPAX_DOCKERFILE (alternate Dockerfile).
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2024-2026  libre-7
@@ -27,6 +27,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 DETECT="$ROOT/.github/scripts/detect-gupax-version.sh"
 PIN=${GUPAX_PIN_FILE:-"$ROOT/gupax-checksums.txt"}
+DOCKERFILE=${GUPAX_DOCKERFILE:-"$ROOT/Dockerfile"}
 OUT=${GITHUB_OUTPUT:-}
 
 emit() {
@@ -74,6 +75,10 @@ if ! grep -Eq '^[0-9a-f]{64}$' <<< "$HASH"; then
 fi
 
 printf '%s %s %s\n' "$VERSION" "$GUPAX_ASSET" "$HASH" >> "$PIN"
+if [ -f "$DOCKERFILE" ]; then
+    sed -i "s|^ARG GUPAX_VERSION=.*|ARG GUPAX_VERSION=${VERSION}|" "$DOCKERFILE"
+    sed -i "s|^ARG GUPAX_ASSET=.*|ARG GUPAX_ASSET=${GUPAX_ASSET}|" "$DOCKERFILE"
+fi
 echo "Pinned new release: $VERSION $GUPAX_ASSET $HASH"
 emit "changed=true"
 emit "version=$VERSION"

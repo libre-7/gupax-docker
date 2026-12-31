@@ -98,7 +98,7 @@ See the [Ports table](#ports) in Configuration for all Tor-related ports (`18081
 
 | Port | Service |
 |------|---------|
-| `<onion>:18081` | Wallet RPC — connect wallets over Tor (restricted, read-only) |
+| `<onion>:18081` | Wallet RPC — **disabled by default**; opt in with `TOR_EXPOSE_RPC=true` (use `--restricted-rpc`) |
 | `<onion>:18084` | P2P inbound — other Tor peers relay transactions here |
 
 > **Note on `--tx-proxy` syntax:** the argument has two separate fields —
@@ -140,15 +140,8 @@ You'll see output like:
 
 ```
 [+] Monero .onion: dqwj5fyc4xfjnlswv2b4xjayxo2enr5sjgwjlimlvgeejkudo6msmqqd.onion
-    │ Wallet RPC:   dqwj5fyc...onion:18081
     │ P2P inbound:  dqwj5fyc...onion:18084
-    │
-    │ Connect wallets over Tor:
-    │   monero-wallet-cli --proxy 127.0.0.1:9050 \
-    │     --daemon-address dqwj5fyc...onion:18081 \
-    │     --trusted-daemon
-    │
-    │ Mobile wallets (Cake, Monerujo): add .onion as remote node.
+    │ Wallet RPC:   not published (TOR_EXPOSE_RPC=false)
     │ RPC is restricted — read-only wallet operations, no admin access.
 
 [+] Recommended monerod arguments (Gupax → Node → Arguments):
@@ -156,6 +149,8 @@ You'll see output like:
     --tx-proxy=tor,127.0.0.1:9050
     --anonymous-inbound=dqwj5fyc...onion:18084,127.0.0.1:18086,40
 ```
+
+> With `TOR_EXPOSE_RPC=true`, the banner prints `Wallet RPC: <onion>:18081` and the `monero-wallet-cli` connection example instead of `not published`.
 
 **2. Open the Gupax web UI** at `http://your-server:6080`
 
@@ -419,7 +414,7 @@ chown -R 99:100 /path/to/your/blockchain
 > Verify from inside the container after changing ownership:
 > ```bash
 > docker exec gupax stat /home/miner/.bitmonero/lmdb/data.mdb | grep Uid
-> # Should show: Uid: (99/nobody) — not 999/miner
+> # Should show: Uid: (99/gupax) — not 999/miner (UID 99 is nobody on Unraid host, gupax in-container)
 > ```
 
 > **Tip:** If you're unsure which UID the container uses, check the startup logs:

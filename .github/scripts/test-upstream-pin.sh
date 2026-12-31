@@ -56,12 +56,15 @@ ${HASH}  gupax-v9.9.9-linux-x64.tar.gz
 SUMS
 printf '# pin file\nv2.0.1 gupax-v2.0.1-linux-x64.tar.gz deadbeef\n' > "$WORK/pin.txt"
 cp "$WORK/pin.txt" "$WORK/pin-orig.txt"
+printf 'FROM ubuntu:26.04\nARG GUPAX_VERSION=v2.0.1\nARG GUPAX_ASSET=gupax-v2.0.1-linux-x64.tar.gz\n' > "$WORK/Dockerfile"
+cp "$WORK/Dockerfile" "$WORK/Dockerfile-orig"
 
 OUT="$WORK/out1"
 : > "$OUT"
 if GUPAX_RELEASES_FILE="$WORK/releases.json" \
    GUPAX_SHA256SUMS_FILE="$WORK/sums.txt" \
    GUPAX_PIN_FILE="$WORK/pin.txt" \
+   GUPAX_DOCKERFILE="$WORK/Dockerfile" \
    GITHUB_OUTPUT="$OUT" \
    bash "$SCRIPT" >"$WORK/log1" 2>&1; then
     report 0 "first run exits 0"
@@ -72,12 +75,17 @@ check_grep '^changed=true$' "$OUT" "first run reports changed=true"
 check_grep "^v9.9.9 gupax-v9.9.9-linux-x64.tar.gz ${HASH}$" "$WORK/pin.txt" \
     "the pin line is appended"
 check_count '^v9.9.9 ' "$WORK/pin.txt" 1 "exactly one v9.9.9 line"
+check_grep '^ARG GUPAX_VERSION=v9\.9\.9$' "$WORK/Dockerfile" \
+    "Dockerfile ARG GUPAX_VERSION is updated"
+check_grep '^ARG GUPAX_ASSET=gupax-v9\.9\.9-linux-x64\.tar\.gz$' "$WORK/Dockerfile" \
+    "Dockerfile ARG GUPAX_ASSET is updated"
 
 OUT2="$WORK/out2"
 : > "$OUT2"
 if GUPAX_RELEASES_FILE="$WORK/releases.json" \
    GUPAX_SHA256SUMS_FILE="$WORK/sums.txt" \
    GUPAX_PIN_FILE="$WORK/pin.txt" \
+   GUPAX_DOCKERFILE="$WORK/Dockerfile" \
    GITHUB_OUTPUT="$OUT2" \
    bash "$SCRIPT" >"$WORK/log2" 2>&1; then
     report 0 "second run exits 0"
@@ -93,12 +101,14 @@ SUMS
 # A fresh copy without the v9.9.9 pin, so the script reaches the sums lookup
 # instead of short-circuiting on "already pinned" from the positive runs.
 cp "$WORK/pin-orig.txt" "$WORK/pin-bad.txt"
+cp "$WORK/Dockerfile-orig" "$WORK/Dockerfile-bad"
 OUT3="$WORK/out3"
 : > "$OUT3"
 set +e
 GUPAX_RELEASES_FILE="$WORK/releases.json" \
 GUPAX_SHA256SUMS_FILE="$WORK/sums-bad.txt" \
 GUPAX_PIN_FILE="$WORK/pin-bad.txt" \
+GUPAX_DOCKERFILE="$WORK/Dockerfile-bad" \
 GITHUB_OUTPUT="$OUT3" \
     bash "$SCRIPT" >"$WORK/log3" 2>&1
 rc=$?
@@ -112,6 +122,11 @@ if cmp -s "$WORK/pin-bad.txt" "$WORK/pin-orig.txt"; then
     report 0 "failed run leaves the pin file unchanged"
 else
     report 1 "failed run leaves the pin file unchanged"
+fi
+if cmp -s "$WORK/Dockerfile-bad" "$WORK/Dockerfile-orig"; then
+    report 0 "failed run leaves the Dockerfile unchanged"
+else
+    report 1 "failed run leaves the Dockerfile unchanged"
 fi
 if grep -q 'changed=true' "$OUT3"; then
     report 1 "failed run does not report changed=true"

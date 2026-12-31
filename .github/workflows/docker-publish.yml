@@ -39,6 +39,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       build_date: ${{ steps.date.outputs.build_date }}
+      short_sha: ${{ steps.version.outputs.short_sha }}
       digest: ${{ steps.verify_digest.outputs.digest }}
 
     steps:
@@ -104,7 +105,7 @@ jobs:
           echo "GUPAX_SHA256=$PINNED_SHA" >> "$GITHUB_ENV"
 
           VERSION_STRIPPED="${VERSION#v}"
-          SHORT_SHA="${GITHUB_SHA:0:7}"
+          SHORT_SHA="${COMMIT_SHA:0:7}"
           echo "Detected Gupax version: $VERSION (tag: $VERSION_STRIPPED)"
           # Branch-aware tagging. Slashes -> hyphens (invalid in Docker tags).
           SAFE_REF=$(echo "$REF_NAME" | tr '/' '-')
@@ -147,6 +148,7 @@ jobs:
             echo "version=$VERSION"
             echo "asset=$GUPAX_ASSET"
             echo "sha256=$PINNED_SHA"
+            echo "short_sha=$SHORT_SHA"
             echo "verify_tag=$VERIFY_TAG"
             echo "tags<<EOF"
             echo "$TAGS"
@@ -263,7 +265,7 @@ jobs:
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              issue_number: 76,  # CI watch — keep open, see its body
+              issue_number: 76,  // CI watch — keep open, see its body
               body: `:rotating_light: **Registry build failed** — GHCR and Docker Hub are not being updated.\n\nWorkflow run: ${runUrl}\nBranch/commit: \`${context.ref}\` @ \`${context.sha}\`\n\`:latest\` on both registries remains stale until this is fixed.\n\n_This is an automated alert. Issue #76 is the permanent CI watch target — do not close it, or these alerts stop working._`
             });
 
@@ -280,20 +282,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Create the GitHub Release
+      - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GUPAX_VERSION: ${{ needs.build-and-push.outputs.version }}
           BUILD_DATE: ${{ needs.build-and-push.outputs.build_date }}
+          SHORT_SHA: ${{ needs.build-and-push.outputs.short_sha }}
           DIGEST: ${{ needs.build-and-push.outputs.digest }}
           COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           TAG="${GUPAX_VERSION}-${BUILD_DATE}"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — skipping"
-            exit 0
-          fi
+          IMMUTABLE_TAG="${TAG}-${SHORT_SHA}"
           # The newest CHANGELOG section (the first "## " block) becomes the
           # release notes, after the image references.
           CHANGES=$(awk '/^## /{n++} n==1' CHANGELOG.md)
@@ -302,13 +302,21 @@ jobs:
             echo
             echo "- Commit: ${COMMIT}"
             echo "- Digest (identical on GHCR and Docker Hub): ${DIGEST}"
-            echo "- Image: ghcr.io/libre-7/gupax-docker:${TAG} / libre7/gupax-docker:${TAG}"
-            echo "- Verify: gh attestation verify oci://ghcr.io/libre-7/gupax-docker:${TAG} --repo libre-7/gupax-docker"
+            echo "- Date tag (moving on same-day rebuild): ghcr.io/libre-7/gupax-docker:${TAG} / libre7/gupax-docker:${TAG}"
+            echo "- Immutable tag: ghcr.io/libre-7/gupax-docker:${IMMUTABLE_TAG} / libre7/gupax-docker:${IMMUTABLE_TAG}"
+            echo "- Verify: gh attestation verify oci://ghcr.io/libre-7/gupax-docker:${IMMUTABLE_TAG} --repo libre-7/gupax-docker"
             echo
             echo "---"
             echo
             echo "$CHANGES"
           } > notes.md
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
-            --title "Gupax ${GUPAX_VERSION} container build (${BUILD_DATE})" \
-            --notes-file notes.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — updating notes for same-day rebuild"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Gupax ${GUPAX_VERSION} container build (${BUILD_DATE})" \
+              --notes-file notes.md
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
+              --title "Gupax ${GUPAX_VERSION} container build (${BUILD_DATE})" \
+              --notes-file notes.md
+          fi

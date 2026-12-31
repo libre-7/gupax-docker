@@ -42,9 +42,18 @@ write_dockerfile() {
     printf 'FROM ubuntu:26.04\nARG TOR_VERSION=0.4.9.16-1~resolute+1\nARG TOR_KEYRING_SHA256=x\n' > "$1"
 }
 
-# Index 1: the pinned version is present (alongside a newer one — no bump while
-# the pin still resolves).
-cat > "$WORK/index-ok" <<'IDX'
+# Index 1: the pinned version is already the newest in the suite.
+cat > "$WORK/index-latest" <<'IDX'
+Package: tor
+Version: 0.4.9.16-1~resolute+1
+
+Package: tor
+Version: 0.4.9.99-1~noble+1
+IDX
+
+# Index 2: the pinned version is still present, but a newer resolute version
+# was published alongside it (proactive bump for security updates).
+cat > "$WORK/index-newer" <<'IDX'
 Package: tor
 Version: 0.4.9.16-1~resolute+1
 
@@ -52,7 +61,7 @@ Package: tor
 Version: 0.4.9.18-1~resolute+1
 IDX
 
-# Index 2: the pinned version is gone; a newer resolute version exists, plus a
+# Index 3: the pinned version is gone; a newer resolute version exists, plus a
 # different suite that must not be chosen.
 cat > "$WORK/index-gone" <<'IDX'
 Package: tor
@@ -62,7 +71,7 @@ Package: tor
 Version: 0.4.9.99-1~noble+1
 IDX
 
-# Index 3: no tor for this suite at all.
+# Index 4: no tor for this suite at all.
 cat > "$WORK/index-nosuite" <<'IDX'
 Package: tor
 Version: 0.4.9.18-1~noble+1
@@ -71,15 +80,29 @@ IDX
 write_dockerfile "$WORK/Dockerfile"
 OUT1="$WORK/out1"
 : > "$OUT1"
-if TOR_PACKAGES_FILE="$WORK/index-ok" TOR_DOCKERFILE="$WORK/Dockerfile" \
+if TOR_PACKAGES_FILE="$WORK/index-latest" TOR_DOCKERFILE="$WORK/Dockerfile" \
    GITHUB_OUTPUT="$OUT1" bash "$SCRIPT" >"$WORK/log1" 2>&1; then
-    report 0 "pin present exits 0"
+    report 0 "pin is latest exits 0"
 else
-    report 1 "pin present exits 0"
+    report 1 "pin is latest exits 0"
 fi
-check_grep '^changed=false$' "$OUT1" "pin present reports changed=false"
+check_grep '^changed=false$' "$OUT1" "pin is latest reports changed=false"
 check_grep '^ARG TOR_VERSION=0\.4\.9\.16-1~resolute+1$' "$WORK/Dockerfile" \
-    "pin present leaves the Dockerfile unchanged"
+    "pin is latest leaves the Dockerfile unchanged"
+
+write_dockerfile "$WORK/Dockerfile"
+OUT_NEW="$WORK/out-new"
+: > "$OUT_NEW"
+if TOR_PACKAGES_FILE="$WORK/index-newer" TOR_DOCKERFILE="$WORK/Dockerfile" \
+   GITHUB_OUTPUT="$OUT_NEW" bash "$SCRIPT" >"$WORK/log-new" 2>&1; then
+    report 0 "newer version alongside pin exits 0"
+else
+    report 1 "newer version alongside pin exits 0"
+fi
+check_grep '^changed=true$' "$OUT_NEW" "newer version reports changed=true"
+check_grep '^reason=newer$' "$OUT_NEW" "newer version reports reason=newer"
+check_grep '^ARG TOR_VERSION=0\.4\.9\.18-1~resolute+1$' "$WORK/Dockerfile" \
+    "newer version updates Dockerfile to latest in suite"
 
 write_dockerfile "$WORK/Dockerfile"
 OUT2="$WORK/out2"
@@ -91,6 +114,7 @@ else
     report 1 "removed pin exits 0"
 fi
 check_grep '^changed=true$' "$OUT2" "removed pin reports changed=true"
+check_grep '^reason=removed$' "$OUT2" "removed pin reports reason=removed"
 check_grep '^ARG TOR_VERSION=0\.4\.9\.18-1~resolute+1$' "$WORK/Dockerfile" \
     "removed pin is rewritten to the newest version of the suite"
 check_no_grep '0\.4\.9\.99' "$WORK/Dockerfile" "a different suite is not chosen"

@@ -56,7 +56,7 @@ All issues follow this flow:
 Investigate → Present findings → Get approval → Implement → VM test → Unraid test → Close
 ```
 
-- **VM test** is a build/startup smoke test at `192.168.1.127`. It confirms
+- **VM test** is a build/startup smoke test on a dedicated test VM. It confirms
   the image builds and the container starts — not that everything works
   end-to-end.
 - **Unraid test** is the final verification. The project maintainer runs the

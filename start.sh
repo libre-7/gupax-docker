@@ -33,6 +33,18 @@ stop_pid() {
     wait "$pid" 2>/dev/null || true
 }
 
+# Check whether a process is alive, signalling as its owner when CAP_KILL is
+# dropped (root cannot `kill -0` a process owned by another UID).
+pid_alive() {
+    local pid="${1:-}" run_as="${2:-}"
+    [ -n "$pid" ] || return 1
+    if [ -n "$run_as" ] && command -v gosu >/dev/null 2>&1; then
+        gosu "$run_as" kill -0 "$pid" 2>/dev/null
+    else
+        kill -0 "$pid" 2>/dev/null
+    fi
+}
+
 # Cleanup function — stops all background processes gracefully.
 #
 # Idempotent on purpose: the signal path and the normal exit path both call it,
@@ -46,8 +58,8 @@ cleanup() {
     echo ""
     echo "[*] Shutting down..."
 
-    # Resolve the identity Gupax runs as, once. PUID/PGID can be unset if the
-    # signal arrives before start.sh assigned them.
+    # Resolve the identity the GUI/mining stack runs as, once. PUID/PGID can be
+    # unset if the signal arrives before start.sh assigned them.
     local gupax_id=""
     if [ -n "${PUID:-}" ] && [ -n "${PGID:-}" ] && [ "$PUID" != "0" ]; then
         gupax_id="$PUID:$PGID"
@@ -56,13 +68,13 @@ cleanup() {
     echo "[*] Stopping Gupax..."
     stop_pid "${GUPAX_PID:-}" "$gupax_id"
     echo "[*] Stopping xdg-desktop-portal..."
-    stop_pid "${PORTAL_PID:-}"
+    stop_pid "${PORTAL_PID:-}" "$gupax_id"
     echo "[*] Stopping D-Bus session..."
-    stop_pid "${DBUS_SESSION_BUS_PID:-}"
+    stop_pid "${DBUS_SESSION_BUS_PID:-}" "$gupax_id"
     echo "[*] Stopping websockify..."
-    stop_pid "${WEBSOCKIFY_PID:-}"
+    stop_pid "${WEBSOCKIFY_PID:-}" "$gupax_id"
     echo "[*] Stopping x11vnc..."
-    stop_pid "${X11VNC_PID:-}"
+    stop_pid "${X11VNC_PID:-}" "$gupax_id"
     # Belt-and-suspenders: remove the password temp file on shutdown
     # in case it wasn't cleaned up during startup (e.g., container was killed
     # before the startup-time rm could execute).
@@ -70,11 +82,11 @@ cleanup() {
         rm -f "$X11VNC_PASSFILE"
     fi
     echo "[*] Stopping openbox..."
-    stop_pid "${OPENBOX_PID:-}"
+    stop_pid "${OPENBOX_PID:-}" "$gupax_id"
     echo "[*] Stopping Tor..."
     stop_pid "${TOR_PID:-}" "${TOR_RUN_USER:-}"
     echo "[*] Stopping Xvfb..."
-    stop_pid "${XVFB_PID:-}"
+    stop_pid "${XVFB_PID:-}" "$gupax_id"
     echo "[+] Shutdown complete"
 }
 
@@ -163,6 +175,21 @@ PGID=${PGID:-$_det_gid}
 if ! /usr/local/bin/setup-runtime-user.sh; then
     echo "[ERROR] Failed to prepare the runtime user — refusing to start."
     echo "        PUID/PGID must be numeric, non-root, and creatable in this image."
+    exit 1
+fi
+
+# gosu must work. Failing closed before starting any service is the only way
+# the non-root guarantee holds for the GUI stack and mining stack (#GUP-05).
+if ! command -v gosu >/dev/null 2>&1; then
+    echo "[ERROR] gosu is missing from the image — cannot drop privileges."
+    exit 1
+fi
+RUN_ID="$PUID:$PGID"
+if ! gosu "$RUN_ID" true 2>/dev/null; then
+    echo "[ERROR] Cannot switch to UID:$PUID GID:$PGID via gosu."
+    echo "        Check that PUID/PGID are numeric, exist (or were created), and"
+    echo "        that this container is allowed to call setgroups/setuid."
+    echo "        Refusing to run the GUI and mining stack as root."
     exit 1
 fi
 
@@ -327,13 +354,20 @@ HiddenServicePort 18084 127.0.0.1:18086
 ${HS_RPC_LINE}
 TORRC
     chmod 600 /home/miner/.tor/torrc
+    if [ -n "$TOR_RUN_USER" ]; then
+        chown "$TOR_RUN_USER:$TOR_RUN_USER" /home/miner/.tor/torrc 2>/dev/null || true
+    fi
 
     /usr/sbin/tor --torrc-file /home/miner/.tor/torrc &
     TOR_PID=$!
 
     echo "[*] Waiting for Tor SOCKS proxy (127.0.0.1:9050) to be ready..."
     for i in $(seq 1 30); do
-        if nc -z 127.0.0.1 9050 2>/dev/null; then
+        if ! pid_alive "$TOR_PID" "$TOR_RUN_USER"; then
+            echo "[!] WARNING: Tor process exited unexpectedly"
+            break
+        fi
+        if nc -z -w 1 127.0.0.1 9050 2>/dev/null; then
             echo "[+] Tor SOCKS proxy is ready (127.0.0.1:9050)"
             break
         fi
@@ -345,21 +379,27 @@ TORRC
     done
 
     # ── Hidden Service .onion address ───────────────────────────────────────
-    echo "[*] Waiting for hidden service .onion address..."
     HS_HOSTNAME=""
-    for i in $(seq 1 30); do
-        if [ -f /home/miner/.tor/hs_monerod/hostname ]; then
-            HS_HOSTNAME=$(tr -d '[:space:]' < /home/miner/.tor/hs_monerod/hostname 2>/dev/null)
-            if [ -n "$HS_HOSTNAME" ]; then
+    if pid_alive "$TOR_PID" "$TOR_RUN_USER"; then
+        echo "[*] Waiting for hidden service .onion address..."
+        for i in $(seq 1 30); do
+            if ! pid_alive "$TOR_PID" "$TOR_RUN_USER"; then
+                echo "[!] WARNING: Tor process exited before generating .onion address"
                 break
             fi
-        fi
-        if [ "$i" -eq 30 ]; then
-            echo "[!] WARNING: Hidden service .onion address not generated in time"
-        else
-            sleep 1
-        fi
-    done
+            if [ -f /home/miner/.tor/hs_monerod/hostname ]; then
+                HS_HOSTNAME=$(tr -d '[:space:]' < /home/miner/.tor/hs_monerod/hostname 2>/dev/null)
+                if [ -n "$HS_HOSTNAME" ]; then
+                    break
+                fi
+            fi
+            if [ "$i" -eq 30 ]; then
+                echo "[!] WARNING: Hidden service .onion address not generated in time"
+            else
+                sleep 1
+            fi
+        done
+    fi
 
     if [ -n "$HS_HOSTNAME" ]; then
         echo "[+] Monero .onion: ${HS_HOSTNAME}"
@@ -423,45 +463,57 @@ TORRC
         echo "  --tx-proxy=tor,127.0.0.1:9050" >> /home/miner/.tor/monerod_onion.txt
         echo "  --anonymous-inbound=${HS_KEY}:18084,127.0.0.1:18086,40" >> /home/miner/.tor/monerod_onion.txt
     fi
-    # Signal file so the Docker health check knows Tor was started —
-    # healthcheck.sh verifies SOCKS proxy :9050 is still alive on each probe.
+    # Signal file so the Docker health check knows Tor was requested — even if
+    # Tor failed to start above, leaving this marker ensures healthcheck.sh
+    # marks the container unhealthy instead of silently passing.
     touch /home/miner/.tor/tor_enabled
 else
     TOR_PID=""
 fi
 
+# Prepare X11 socket directory so non-root Xvfb can bind its display socket.
+mkdir -p /tmp/.X11-unix
+chown root:root /tmp/.X11-unix 2>/dev/null || true
+chmod 1777 /tmp/.X11-unix
+
 # Remove stale X lock file and socket from previous runs
-rm -f /tmp/.X${DISPLAY_NUM#*:}-lock /tmp/.X11-unix/X${DISPLAY_NUM#*:} 2>/dev/null
+rm -f "/tmp/.X${DISPLAY_NUM#*:}-lock" "/tmp/.X11-unix/X${DISPLAY_NUM#*:}" 2>/dev/null || true
 
 # Kill any stale Xvfb process still holding the display
-for pid in $(pgrep -x Xvfb 2>/dev/null); do
-    kill -9 "$pid" 2>/dev/null && echo "[*] Killed stale Xvfb (PID $pid)" || true
+for pid in $(pgrep -x Xvfb 2>/dev/null || true); do
+    if gosu "$RUN_ID" kill -9 "$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null; then
+        echo "[*] Killed stale Xvfb (PID $pid)"
+    fi
 done
 
-# Start Xvfb (virtual framebuffer)
-echo "[*] Starting Xvfb on $DISPLAY_NUM..."
-Xvfb "$DISPLAY_NUM" -screen 0 "$SCREEN_RESOLUTION" -nolisten tcp &
+# Start Xvfb (virtual framebuffer) unprivileged
+echo "[*] Starting Xvfb on $DISPLAY_NUM as UID:$PUID GID:$PGID..."
+gosu "$RUN_ID" env HOME=/home/miner Xvfb "$DISPLAY_NUM" -screen 0 "$SCREEN_RESOLUTION" -nolisten tcp &
 XVFB_PID=$!
 
 # Wait for Xvfb to start
 sleep 2
 
 # Verify Xvfb is running
-if ! kill -0 $XVFB_PID 2>/dev/null; then
+if ! pid_alive "$XVFB_PID" "$RUN_ID"; then
     echo "[ERROR] Xvfb failed to start"
+    cleanup
     exit 1
 fi
 echo "[+] Xvfb started on $DISPLAY_NUM"
 
 # Start openbox (window manager — required for XI2 keyboard focus routing)
+# Uses a minimal locked-down config with no root menus or exec bindings.
 echo "[*] Starting openbox..."
-openbox &>/dev/null &
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+    openbox --config-file /usr/local/share/gupax-docker/openbox-rc.xml &>/dev/null &
 OPENBOX_PID=$!
 sleep 0.5
-if ! kill -0 $OPENBOX_PID 2>/dev/null; then
+if ! pid_alive "$OPENBOX_PID" "$RUN_ID"; then
     echo "[!] openbox failed, retrying..."
     sleep 1
-    openbox &>/dev/null &
+    gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+        openbox --config-file /usr/local/share/gupax-docker/openbox-rc.xml &>/dev/null &
     OPENBOX_PID=$!
 fi
 echo "[+] openbox started (PID $OPENBOX_PID)"
@@ -469,13 +521,15 @@ sleep 1
 
 # Configure keyboard layout for winit (Gupax's windowing library)
 echo "[*] Configuring keyboard layout..."
-setxkbmap us 2>/dev/null || echo "[!] setxkbmap failed (non-fatal)"
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+    setxkbmap us 2>/dev/null || echo "[!] setxkbmap failed (non-fatal)"
 
 # Start x11vnc (VNC server sharing Xvfb)
 echo "[*] Starting x11vnc on port 5900..."
 # VNC authentication — use VNC_AUTH_TOKEN if set, otherwise disable auth.
 # Uses -passwdfile instead of -passwd to avoid exposing the password in
 # /proc/PID/cmdline and to handle passwords with spaces or special characters.
+X11VNC_PASSFILE=""
 if [ -n "$VNC_AUTH_TOKEN" ]; then
     # RFB VNC authentication uses a fixed 8-byte DES key: x11vnc silently
     # truncates longer values. Say so instead of implying the full token is
@@ -487,8 +541,11 @@ if [ -n "$VNC_AUTH_TOKEN" ]; then
     fi
     X11VNC_PASSFILE=$(mktemp)
     printf '%s' "$VNC_AUTH_TOKEN" > "$X11VNC_PASSFILE"
+    chown "$RUN_ID" "$X11VNC_PASSFILE"
+    chmod 600 "$X11VNC_PASSFILE"
     echo "[*] VNC authentication: enabled (VNC_AUTH_TOKEN is set)"
-    x11vnc -display $DISPLAY_NUM -forever -shared -rfbport 5900 \
+    gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+        x11vnc -display "$DISPLAY_NUM" -forever -shared -rfbport 5900 \
         -passwdfile "$X11VNC_PASSFILE" -noxfixes -cursor arrow &
 else
     # No password: bind x11vnc to loopback only. noVNC still works (websockify
@@ -497,55 +554,67 @@ else
     # loopback (#GUP-03).
     echo "[*] VNC authentication: DISABLED — x11vnc bound to loopback only."
     echo "    Set VNC_AUTH_TOKEN before publishing port 5900."
-    x11vnc -display $DISPLAY_NUM -forever -shared -rfbport 5900 \
+    gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+        x11vnc -display "$DISPLAY_NUM" -forever -shared -rfbport 5900 \
         -nopw -localhost -noxfixes -cursor arrow &
 fi
 X11VNC_PID=$!
-# x11vnc runs asynchronously (& above) — give it time to read the
-# passwdfile before we remove it.  x11vnc opens the file once at startup;
-# after that the credential doesn't need to sit in /tmp.
-sleep 1
-[ -n "$X11VNC_PASSFILE" ] && rm -f "$X11VNC_PASSFILE"
+# Poll until x11vnc opens port 5900 (or exits) before deleting the passwdfile,
+# rather than relying on a fixed sleep that can race under heavy I/O (L1).
+for _ in $(seq 1 50); do
+    if ! pid_alive "$X11VNC_PID" "$RUN_ID"; then
+        break
+    fi
+    if nc -z -w 1 127.0.0.1 5900 2>/dev/null; then
+        break
+    fi
+    sleep 0.1
+done
+if [ -n "$X11VNC_PASSFILE" ]; then
+    rm -f "$X11VNC_PASSFILE"
+fi
 
 # Re-enable X autorepeat that x11vnc disables on client connect (run 3x as x11vnc recommends)
-xset r on 2>/dev/null || true
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" xset r on 2>/dev/null || true
 sleep 0.5
-xset r on 2>/dev/null || true
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" xset r on 2>/dev/null || true
 sleep 0.5
-xset r on 2>/dev/null || true
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" xset r on 2>/dev/null || true
 sleep 1
 
 # Verify x11vnc is running
-if ! kill -0 $X11VNC_PID 2>/dev/null; then
+if ! pid_alive "$X11VNC_PID" "$RUN_ID"; then
     echo "[ERROR] x11vnc failed to start"
-    kill $XVFB_PID 2>/dev/null
+    cleanup
     exit 1
 fi
 echo "[+] x11vnc started on port 5900"
 
 # Start noVNC
 echo "[*] Starting noVNC on port 6080..."
-websockify --web /usr/share/novnc 6080 127.0.0.1:5900 &
+gosu "$RUN_ID" env HOME=/home/miner websockify --web /usr/share/novnc 6080 127.0.0.1:5900 &
 WEBSOCKIFY_PID=$!
 
 # Re-enable X autorepeat after noVNC connects (x11vnc disables it on client connect)
 sleep 2
-xset r on 2>/dev/null || true
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" xset r on 2>/dev/null || true
 
 # Optional diagnostics for input problems (keyboard ignored, wrong focus).
 # Off by default so the normal startup log stays short; enable with
 # GUPAX_DEBUG=true when troubleshooting.
 if [ "${GUPAX_DEBUG:-false}" = "true" ]; then
     echo "[D] Keyboard repeat setting:"
-    xset q 2>/dev/null | grep -A2 "Keyboard" || echo "[D] xset q failed"
+    gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+        xset q 2>/dev/null | grep -A2 "Keyboard" || echo "[D] xset q failed"
     echo "[D] X input devices:"
-    xinput list 2>/dev/null || echo "[D] xinput failed"
+    gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+        xinput list 2>/dev/null || echo "[D] xinput failed"
 fi
 
 # Verify websockify is running
-if ! kill -0 $WEBSOCKIFY_PID 2>/dev/null; then
+if ! pid_alive "$WEBSOCKIFY_PID" "$RUN_ID"; then
     echo "[ERROR] websockify failed to start"
-    kill $X11VNC_PID $XVFB_PID 2>/dev/null
+    cleanup
     exit 1
 fi
 echo "[+] noVNC started on port 6080"
@@ -555,46 +624,26 @@ echo "[*] Gupax GUI should appear automatically"
 echo ""
 
 # Start D-Bus session for file dialog support (zenity, xdg-desktop-portal, etc.)
+# Must run as the runtime user so Gupax passes D-Bus EXTERNAL UID auth.
 echo "[*] Starting D-Bus session..."
-# Word splitting is intentional: dbus-launch --sh-syntax emits shell
-# assignments (DBUS_SESSION_BUS_ADDRESS/PID) that must be eval'd.
-# shellcheck disable=SC2046
-eval $(dbus-launch --sh-syntax)
+eval "$(gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" dbus-launch --sh-syntax)"
 export DBUS_SESSION_BUS_ADDRESS
 echo "[+] D-Bus session started"
 
 # Start xdg-desktop-portal (file picker backend for GTK/zenity)
 echo "[*] Starting xdg-desktop-portal..."
-/usr/libexec/xdg-desktop-portal &
+gosu "$RUN_ID" env HOME=/home/miner DISPLAY="$DISPLAY_NUM" \
+    DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+    /usr/libexec/xdg-desktop-portal &
 PORTAL_PID=$!
 echo "[+] xdg-desktop-portal started (PID $PORTAL_PID)"
 
-# Start Gupax — runs as child of this script so cleanup() can manage it
+# Start Gupax — runs as child of this script so cleanup() can manage it.
+# The runtime user and gosu privilege drop were already verified at the top.
 echo "[*] Starting Gupax..."
-
-# The runtime user (and its gupax group membership) was resolved at the top of
-# this script by setup-runtime-user.sh — before any file permissions were
-# applied. Do not recreate it here.
-#
-# gosu must work. The previous fallback started Gupax, monerod, P2Pool and
-# XMRig as the entrypoint's UID (0) whenever the probe failed for ANY reason —
-# a bad env var, a restricted setgroups, a read-only /etc — while logging it as
-# "rootless Docker". Failing closed is the only way the non-root guarantee is
-# actually a guarantee (#GUP-05).
-if ! command -v gosu >/dev/null 2>&1; then
-    echo "[ERROR] gosu is missing from the image — cannot drop privileges."
-    exit 1
-fi
-if ! gosu "$PUID:$PGID" true 2>/dev/null; then
-    echo "[ERROR] Cannot switch to UID:$PUID GID:$PGID via gosu."
-    echo "        Check that PUID/PGID are numeric, exist (or were created), and"
-    echo "        that this container is allowed to call setgroups/setuid."
-    echo "        Refusing to run the mining stack as root."
-    exit 1
-fi
-
 echo "[*] Running Gupax as UID:$PUID GID:$PGID"
-gosu "$PUID:$PGID" env HOME=/home/miner /usr/local/bin/gupax/gupax &
+gosu "$RUN_ID" env HOME=/home/miner /usr/local/bin/gupax/gupax &
 GUPAX_PID=$!
 echo "[+] Gupax started (PID $GUPAX_PID)"
 

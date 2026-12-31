@@ -17,17 +17,16 @@ export DISPLAY="$DISPLAY_NUM"
 # which is NOT sufficient on its own: it keeps serving index.html after
 # x11vnc dies, leaving a "healthy" container with a black GUI.
 #
-# Internal timeout is 3s, strictly below Docker's 5s probe timeout (#GUP-21):
-# Docker starts its timer before exec, so a 5s urllib timeout could consume
-# the entire budget and be killed at its own deadline.
-if ! python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:6080/', timeout=3)" 2>/dev/null; then
+# Internal timeout is 2s per probe so the sequential checks stay well under
+# Docker's 10s HEALTHCHECK --timeout budget (#GUP-21, audit M3).
+if ! python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6080/', timeout=2)" 2>/dev/null; then
     echo "FAIL: noVNC not responding on port 6080"
     exit 1
 fi
 
 # VNC — the real GUI path (websockify proxies WebSocket connections here).
 # Without this probe a dead x11vnc goes undetected (M1).
-if ! nc -z 127.0.0.1 5900 2>/dev/null; then
+if ! nc -z -w 2 127.0.0.1 5900 2>/dev/null; then
     echo "FAIL: VNC server (127.0.0.1:5900) not responding — GUI is dead"
     exit 1
 fi
@@ -41,7 +40,7 @@ fi
 
 # X server — a dead Xvfb makes every GUI probe meaningless. `xset q` is a
 # round-trip to the server, not a process check (#GUP-06).
-if ! xset q > /dev/null 2>&1; then
+if ! timeout 2 xset q > /dev/null 2>&1; then
     echo "FAIL: X server on $DISPLAY_NUM is not responding"
     exit 1
 fi
@@ -56,8 +55,9 @@ fi
 
 # A SIGSTOPped or zombie Gupax still has a PID and (for STOP) a window. Read
 # the process state so "hung" is distinguishable from "running" (#GUP-06).
+# Split after the closing ')' of comm so spaces in comm cannot shift fields.
 for pid in $GUPAX_PIDS; do
-    state=$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || echo "?")
+    state=$(awk -F')' '{split($NF, a, " "); print a[1]}' "/proc/$pid/stat" 2>/dev/null || echo "?")
     case "$state" in
         T | t)
             echo "FAIL: Gupax PID $pid is stopped (state $state)"
@@ -73,14 +73,14 @@ done
 # Gupax window — proves the process has a live X client, not just a PID.
 # (A deadlocked event loop can still hold a window; the X probe above plus the
 # process-state check cover the cheaper failure modes.)
-if [ -z "$(xdotool search --name Gupax 2>/dev/null)" ]; then
+if [ -z "$(timeout 2 xdotool search --name Gupax 2>/dev/null)" ]; then
     echo "FAIL: no Gupax window on $DISPLAY_NUM"
     exit 1
 fi
 
 # Tor — only checked when enabled at startup.
 if [ -f /home/miner/.tor/tor_enabled ]; then
-    if ! nc -z 127.0.0.1 9050 2>/dev/null; then
+    if ! nc -z -w 2 127.0.0.1 9050 2>/dev/null; then
         echo "FAIL: Tor SOCKS proxy (127.0.0.1:9050) not responding — daemon may have died"
         exit 1
     fi

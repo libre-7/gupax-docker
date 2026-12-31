@@ -56,18 +56,25 @@ fi
 
 VERSIONS=$(printf '%s\n' "$INDEX" | awk '/^Package: /{p=$2} /^Version: /{if (p=="tor") print $2}')
 
-if grep -Fxq "$PIN" <<< "$VERSIONS"; then
-    echo "Tor pin $PIN is in the ${SUITE} pool"
+LATEST=$(printf '%s\n' "$VERSIONS" | grep -F "~${SUITE}+" | sort -V | tail -1 || true)
+[ -n "$LATEST" ] || die "no tor version for suite ${SUITE} in the pool (current pin: ${PIN})"
+
+if [ "$PIN" = "$LATEST" ]; then
+    echo "Tor pin $PIN is already the newest in the ${SUITE} pool"
     emit "changed=false"
     exit 0
 fi
 
-NEW=$(printf '%s\n' "$VERSIONS" | grep -F "~${SUITE}+" | sort -V | tail -1 || true)
-[ -n "$NEW" ] || die "no tor version for suite ${SUITE} in the pool (${PIN} is gone)"
+if grep -Fxq "$PIN" <<< "$VERSIONS"; then
+    REASON="newer"
+else
+    REASON="removed"
+fi
 
-sed -i "s|^ARG TOR_VERSION=.*|ARG TOR_VERSION=${NEW}|" "$DOCKERFILE"
-echo "Tor pin moved ${PIN} -> ${NEW} (${SUITE})"
+sed -i "s|^ARG TOR_VERSION=.*|ARG TOR_VERSION=${LATEST}|" "$DOCKERFILE"
+echo "Tor pin moved ${PIN} -> ${LATEST} (${SUITE}, reason: ${REASON})"
 emit "changed=true"
 emit "old=${PIN}"
-emit "new=${NEW}"
+emit "new=${LATEST}"
 emit "suite=${SUITE}"
+emit "reason=${REASON}"

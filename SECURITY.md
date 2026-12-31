@@ -100,10 +100,15 @@ Privilege handling elsewhere:
   downloaded into a writable volume, so executing it as root would let any
   process able to write that volume run code as container root. That trade is
   deliberate; hugepages and mining still work.
-- **Xvfb, x11vnc, websockify and the D-Bus/portal processes** run as root.
-  They are local-only: Xvfb has no TCP listener (`-nolisten tcp`), x11vnc is
-  password-protected or bound to loopback, and websockify exposes only the
-  configured noVNC port.
+- **Xvfb, openbox, x11vnc, websockify, D-Bus, and xdg-desktop-portal** run
+  unprivileged as the same `PUID:PGID` runtime user as Gupax. Openbox uses a
+  minimal locked-down config (`/usr/local/share/gupax-docker/openbox-rc.xml`)
+  with no root-click application menus or launcher keybindings. Xvfb listens
+  only on a Unix socket (`-nolisten tcp`), x11vnc is password-protected or bound
+  to loopback, and websockify exposes only the configured noVNC port.
+- **PID 1 (`docker-init`) and the `start.sh` supervisor** remain root solely
+  to prepare volume permissions and `/tmp/.X11-unix` at startup, drop
+  privileges via `gosu`, and coordinate shutdown.
 
 ### Runtime-downloaded miner binaries (not verified by this image)
 

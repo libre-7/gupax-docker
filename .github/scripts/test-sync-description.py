@@ -7,6 +7,7 @@ pin the truncation so a growing README cannot silently break the sync again.
 """
 
 import importlib.util
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,54 @@ check(
     "multibyte input never exceeds the limit",
 )
 check(f2.endswith(mod.TRUNCATED_SUFFIX), "multibyte input carries the pointer")
+
+# Relative links are rewritten to GitHub blob URLs outside code fences;
+# anchors, absolute URLs, and fenced code blocks stay untouched.
+sample = (
+    "See [sec](SECURITY.md#verifying-the-image), [lic](LICENSE), "
+    "[ports](#ports), and [site](https://example.com).\n"
+    "```md\n"
+    "[keep](LICENSE)\n"
+    "```\n"
+)
+rewritten = mod.fit_description(sample)
+check(
+    "[sec](https://github.com/libre-7/gupax-docker/blob/main/SECURITY.md#verifying-the-image)" in rewritten,
+    "relative doc link with anchor is rewritten to GitHub blob URL",
+)
+check(
+    "[lic](https://github.com/libre-7/gupax-docker/blob/main/LICENSE)" in rewritten,
+    "relative LICENSE link is rewritten to GitHub blob URL",
+)
+check("[ports](#ports)" in rewritten, "in-page anchor link is preserved")
+check("[site](https://example.com)" in rewritten, "absolute https link is preserved")
+check("[keep](LICENSE)" in rewritten, "links inside fenced code blocks are untouched")
+
+# main() must pass GITHUB_TOKEN, never DOCKERHUB_TOKEN, to fetch_readme().
+seen_tokens = []
+orig_fetch = mod.fetch_readme
+orig_login = mod.login
+orig_get = mod.get_current
+orig_env = dict(os.environ)
+try:
+    os.environ["DOCKERHUB_USERNAME"] = "dh-user"
+    os.environ["DOCKERHUB_TOKEN"] = "dh-secret-token"
+    os.environ["GITHUB_TOKEN"] = "gh-public-token"
+    mod.fetch_readme = lambda tok=None: (seen_tokens.append(tok) or "# Short\n")
+    mod.login = lambda u, t: "fake-jwt"
+    mod.get_current = lambda jwt: {"full_description": "# Short\n"}
+    mod.main()
+finally:
+    mod.fetch_readme = orig_fetch
+    mod.login = orig_login
+    mod.get_current = orig_get
+    os.environ.clear()
+    os.environ.update(orig_env)
+
+check(
+    seen_tokens == ["gh-public-token"],
+    f"main() passes GITHUB_TOKEN to fetch_readme() (got {seen_tokens!r})",
+)
 
 print(f"\nRESULT: {fail} failed")
 raise SystemExit(1 if fail else 0)
